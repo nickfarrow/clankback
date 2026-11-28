@@ -223,6 +223,18 @@ class GhMerge(unittest.TestCase):
         c = self.only()
         self.assertEqual((c['outdated'], c['hunk'], c['offset']), (False, 'h1', 1))
 
+    def test_a_multi_line_comment_is_a_range_up_from_its_last_line(self):
+        t = gh_thread('T1', gh_msg(1, 'alice', 'x', hunk='@@ -1 +1,3 @@\n a\n+B\n+C'), line=3)
+        t.update(startLine=2, startDiffSide='RIGHT')
+        self.merge([t])
+        files = [{'path': 'f.py', 'hunks': [{'hash': 'h1', 'lines': [[' ', 'a', 1, 1, False], ['+', 'B', None, 2, False], ['+', 'C', None, 3, False]]}]}]
+        cb.attach_comments(files, self.st['comments'])
+        c = self.only()
+        self.assertEqual((c['offset'], c['end_offset'], c['line'], c['end_line']), (2, 1, 3, 2))
+        self.assertEqual(cb.fmt_where(c), 'new L2-L3 (2 lines)')
+        self.assertEqual(cb.gh_post_request(dict(c, gh=None), {'repo': 'o/r', 'number': 7}, files, 'sha')[1],
+                         {'commit_id': 'sha', 'path': 'f.py', 'side': 'RIGHT', 'line': 3, 'start_side': 'RIGHT', 'start_line': 2})
+
     def test_round_labels_github_authors(self):
         self.merge([gh_thread('T1', gh_msg(1, 'alice', 'why?'), gh_msg(2, 'bob', 'agree'))])
         self.st.update(cwd='/r', gh={'number': 7, 'url': 'https://github.com/o/r/pull/7', 'head': 'abc'})

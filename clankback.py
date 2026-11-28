@@ -412,7 +412,7 @@ repository(owner:$owner,name:$repo){pullRequest(number:$n){headRefOid
 comments(last:100){nodes{databaseId author{__typename login} body createdAt url}}
 reviews(last:100){nodes{databaseId author{__typename login} body state submittedAt url}}
 reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}
-nodes{id isResolved isOutdated path line originalLine diffSide
+nodes{id isResolved isOutdated path line originalLine startLine originalStartLine diffSide startDiffSide
 comments(first:100){nodes{databaseId author{__typename login} authorAssociation body createdAt diffHunk url}}}}}}}'''
 GH_WRITERS = ('OWNER', 'MEMBER', 'COLLABORATOR')  # people with write access; only they start a round unasked
 
@@ -452,9 +452,13 @@ def gh_merge(st, nodes, login, backlog):
         top = msgs[0]
         c = by_thread.get(n['id']) or by_top.get(top['databaseId'])
         if c is None:
-            c = {'id': new_id(st), 'file': n['path'], 'hunk': None, 'offset': 0, 'end_offset': None,
-                 'side': 'old' if n.get('diffSide') == 'LEFT' else 'new', 'line': n.get('line') or n.get('originalLine'), 'end_line': None,
-                 'line_text': (top.get('diffHunk') or '').rstrip('\n').split('\n')[-1] if n.get('line') or n.get('originalLine') else '',
+            line = n.get('line') or n.get('originalLine')
+            start = n.get('startLine') if n.get('line') else n.get('originalStartLine')
+            # Anchored by its last line, the one diffHunk ends on, so a range reaches up from it; across sides the line numbers don't compare.
+            up = line - start if line and start and start < line and n.get('startDiffSide') in (None, n.get('diffSide')) else 0
+            c = {'id': new_id(st), 'file': n['path'], 'hunk': None, 'offset': 0, 'end_offset': -up if up else None,
+                 'side': 'old' if n.get('diffSide') == 'LEFT' else 'new', 'line': line, 'end_line': start if up else None,
+                 'line_text': (top.get('diffHunk') or '').rstrip('\n').split('\n')[-1] if line else '',
                  'text': None, 'created': gh_ts(top['createdAt']), 'resolved': n['isResolved'], 'replies': [], 'sent': True}
             st['comments'][c['id']] = c
         c['gh'] = {'thread': n['id'], 'top': top['databaseId'], 'url': top['url'], 'resolved': n['isResolved'], 'outdated': n['isOutdated']}
