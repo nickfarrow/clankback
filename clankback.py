@@ -421,6 +421,12 @@ def gh_ts(s):
     return datetime.datetime.fromisoformat(s.replace('Z', '+00:00')).timestamp()
 
 
+def gh_by(author, login):
+    """The `by` of a GitHub comment: 'you' for the user, else '@login', so no login can pass for 'you' or 'claude'."""
+    a = author or {'login': 'ghost', '__typename': 'User'}
+    return 'you' if a['login'] == login else '@' + a['login'] + ('[bot]' if a['__typename'] == 'Bot' else '')
+
+
 def gh_conversation(pr, login):
     """The pull request's conversation: its comments and the reviews that say something, oldest first."""
     out = []
@@ -429,9 +435,7 @@ def gh_conversation(pr, login):
             # A review left with no text and no verdict only carries line comments, which the threads already show.
             if kind == 'review' and (m['state'] == 'PENDING' or (m['state'] == 'COMMENTED' and not m['body'].strip())):
                 continue
-            a = m.get('author') or {'login': 'ghost', '__typename': 'User'}
-            out.append({'gh_id': m['databaseId'], 'kind': kind, 'state': m.get('state'), 'text': m['body'], 'url': m['url'],
-                        'by': 'you' if a['login'] == login else a['login'] + ('[bot]' if a['__typename'] == 'Bot' else ''),
+            out.append({'gh_id': m['databaseId'], 'kind': kind, 'state': m.get('state'), 'text': m['body'], 'url': m['url'], 'by': gh_by(m.get('author'), login),
                         'created': gh_ts(m.get('createdAt') or m['submittedAt'])})
     return sorted(out, key=lambda m: m['created'])
 
@@ -464,8 +468,7 @@ def gh_merge(st, nodes, login, backlog):
         c['gh'] = {'thread': n['id'], 'top': top['databaseId'], 'url': top['url'], 'resolved': n['isResolved'], 'outdated': n['isOutdated']}
         have = {x.get('gh_id'): x for x in [c] + c['replies'] if x.get('gh_id')}
         for m in msgs:
-            a = m.get('author') or {'login': 'ghost', '__typename': 'User'}
-            by = 'you' if a['login'] == login else a['login'] + ('[bot]' if a['__typename'] == 'Bot' else '')
+            by = gh_by(m.get('author'), login)
             if m['databaseId'] in have:
                 have[m['databaseId']]['text'] = m['body']  # edited on GitHub
                 continue
@@ -908,7 +911,7 @@ def indent(text, pad='  '):
 
 
 def gh_author(x):
-    """The GitHub login of someone other than the user or Claude who wrote x, else None."""
+    """The GitHub name ('@login', or a bare login in older state) of someone other than the user or Claude who wrote x, else None."""
     return x['by'] if x.get('gh_id') and x.get('by') not in (None, 'you', 'claude') else None
 
 
