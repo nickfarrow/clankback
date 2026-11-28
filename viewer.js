@@ -355,7 +355,8 @@ function mountThread(c) {
 function unmountThread(id) { const t = $('.thread[data-id="' + id + '"]'); if (!t) return; const cr = t.closest('tr.crow'); t.remove(); if (!cr.firstElementChild.children.length) cr.remove(); }
 const folded = new Set();  // thread ids shown as a one-line tab (page-local, not saved)
 const draftSave = {};  // pending draft-box saves by thread id; post, ask and discard cancel them so a late save can't bring a draft back
-const ghAuthor = x => x.gh_id && x.by && x.by !== 'you' && x.by !== 'claude' ? x.by : null;
+// The daemon stores GitHub authors as '@login', so a login can't pass for 'you' or 'claude'; older state has bare logins.
+const ghAuthor = x => x.gh_id && x.by && x.by !== 'you' && x.by !== 'claude' ? '@' + x.by.replace(/^@/, '') : null;
 const PALETTE = ['#e3b341', '#d2a8ff', '#ff9bce', '#56d4dd', '#ffa657', '#a5d6ff'];
 function who(x) {  // label, class and colour for whoever wrote a message; each GitHub login keeps one colour
   if (x.by === 'claude') return {name: 'Claude', cls: ' claude', style: ''};
@@ -496,7 +497,7 @@ async function poll() {  // pick up replies and resolves made from the terminal
       if (JSON.stringify(r.comments[id]) !== JSON.stringify(comments[id])) {
         const before = comments[id] ? unseenIn(comments[id]).length : 0, fromGh = x => [x].concat(x.replies || []).filter(ghAuthor);
         const arrived = comments[id] ? fromGh(r.comments[id]).slice(fromGh(comments[id]).length) : [];
-        if (arrived.length) toast('New comment from ' + arrived[arrived.length - 1].by + ' on GitHub.');
+        if (arrived.length) toast('New comment from ' + ghAuthor(arrived[arrived.length - 1]) + ' on GitHub.');
         comments[id] = r.comments[id]; mountThread(comments[id]); changed = true;
         if (!fresh && unseenIn(comments[id]).length > before) fresh = comments[id];
       }
@@ -517,7 +518,7 @@ async function poll() {  // pick up replies and resolves made from the terminal
 let focusSeq = D.focus && D.focus.seq, ghInfo = null;
 function showGh(g) {  // the linked pull request, and whether GitHub is answering
   const had = ghInfo && ghInfo.conversation, ms = (g && g.conversation) || [];
-  if (had) { const ids = new Set(had.map(m => m.gh_id)), add = ms.filter(m => !ids.has(m.gh_id) && m.by !== 'you'); if (add.length) toast((add.length > 1 ? add.length + ' new comments' : 'New comment from ' + add[0].by) + ' in the pull request conversation.'); }
+  if (had) { const ids = new Set(had.map(m => m.gh_id)), add = ms.filter(m => !ids.has(m.gh_id) && m.by !== 'you'); if (add.length) toast((add.length > 1 ? add.length + ' new comments' : 'New comment from ' + who(add[0]).name) + ' in the pull request conversation.'); }
   $('#tabConvo').hidden = !(g && g.number); $('#convoCount').textContent = ms.length;
   if (!g || !g.number) { if (sumTab === 'convo') setSumTab('comments'); }
   else if (!$('#summary').hidden && sumTab === 'convo') { ghInfo = g; buildSummary(); }
