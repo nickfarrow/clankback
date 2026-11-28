@@ -180,7 +180,8 @@ tr.crow:not(:has(.thread:not(.tab))) td { padding-top:3px !important; padding-bo
 #sumlist { flex:1; overflow:auto; padding:10px 12px; }
 #sumlist h4 { margin:12px 0 5px; font-family:var(--font); font-weight:600; font-size:12px; word-break:break-all; }
 #sumlist h4:first-child { margin-top:0; }
-.sumitem { padding:7px 9px; margin-bottom:6px; border:1px solid var(--border); border-radius:6px; background:var(--bg); cursor:pointer; }
+.sumitem { padding:7px 9px; margin-bottom:6px; border:1px solid var(--border); border-radius:6px; background:var(--bg); cursor:pointer; position:relative; }
+.sumitem:not(.tab) > .car { position:absolute; top:4px; right:4px; } .sumitem:not(.tab) > .where:first-child { padding-right:18px; }
 .sumitem:hover { border-color:var(--accent-line); }
 .sumitem.resolved { opacity:.7; border-color:var(--add-line); }
 .sumitem.resolved .where .res { color:var(--add); }

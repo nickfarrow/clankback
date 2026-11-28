@@ -667,6 +667,7 @@ function buildConvo(list) {  // the pull request's conversation tab on GitHub, w
       ' · <a href="' + esc(m.url) + '" target="_blank" rel="noopener">open</a></div>' + (m.text.trim() ? '<div class="txt">' + fmt(m.text) + '</div>' : '')));
   });
 }
+function setFold(c, on) { on ? folded.add(c.id) : folded.delete(c.id); mountThread(c); refreshCount(); }  // the same fold as the diff's, so the list and the diff agree
 function buildSummary() {
   const list = $('#sumlist'), top = list.scrollTop; list.innerHTML = '';
   if (sumTab === 'convo') { buildConvo(list); list.scrollTop = top; return; }
@@ -678,13 +679,13 @@ function buildSummary() {
     if (folded.has(c.id)) {  // folded in the diff, so one line here too
       const first = c.text.split(/(?<=[.!?])\s|\n/)[0].slice(0, 120);
       const tab = el('div', {class: 'sumitem tab' + (c.outdated ? ' outdated' : '') + (c.resolved ? ' resolved' : ''), title: 'Folded. Click to open the thread.'},
-        '<span class="where">' + (c.by === 'claude' || ghAuthor(c) ? esc(who(c).name) + ' · ' : '') + where(c) + (unseenIn(c).length ? ' · <span class="q">new</span>' : c.resolved ? ' · <span class="res">resolved</span>' : '') + '</span><span class="txt">' + fmt(first) + '</span>');
-      tab.onclick = () => jumpToComment(c); list.append(tab); return;
+        '<span class="where">' + (c.by === 'claude' || ghAuthor(c) ? esc(who(c).name) + ' · ' : '') + where(c) + (unseenIn(c).length ? ' · <span class="q">new</span>' : c.resolved ? ' · <span class="res">resolved</span>' : '') + '</span><span class="txt">' + fmt(first) + '</span><span class="car down" title="Expand"></span>');
+      tab.onclick = e => e.target.classList.contains('car') ? setFold(c, false) : jumpToComment(c); list.append(tab); return;
     }
     const it = el('div', {class: 'sumitem' + (c.outdated ? ' outdated' : '') + (c.resolved ? ' resolved' : '')},
       '<div class="where">' + (c.by === 'claude' || ghAuthor(c) ? esc(who(c).name) + ' · ' : '') + where(c) + (unseenIn(c).length ? ' · <span class="q">new from clanker</span>' : '') + (c.kind === 'rewrite' ? ' <span class="tag">rewrite</span>' : '') + (c.outdated ? (c.gh ? ' · not in this diff' : ' · OUTDATED') : '') + (c.resolved ? ' · <span class="res">resolved</span>' : '') + (c.replies && c.replies.length ? ' · ' + c.replies.length + ' repl' + (c.replies.length === 1 ? 'y' : 'ies') : '') + '</div>' +
-      (c.selected ? '<div class="where">' + esc(c.selected.slice(0, 80)) + '</div>' : c.line_text ? '<div class="where">' + esc(c.line_text.slice(0, 80)) + '</div>' : '') + '<div class="txt">' + fmt(c.text) + '</div>');
-    it.onclick = () => jumpToComment(c); list.append(it);
+      (c.selected ? '<div class="where">' + esc(c.selected.slice(0, 80)) + '</div>' : c.line_text ? '<div class="where">' + esc(c.line_text.slice(0, 80)) + '</div>' : '') + '<div class="txt">' + fmt(c.text) + '</div><span class="car up" title="Collapse"></span>');
+    it.onclick = e => e.target.classList.contains('car') ? setFold(c, true) : jumpToComment(c); list.append(it);
   });
   list.scrollTop = top;
 }
