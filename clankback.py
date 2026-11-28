@@ -508,6 +508,7 @@ def gh_sync(rv, gh):
         g.pop('error', None), g.pop('error_since', None)
         if wake:  # as if the user had clicked each thread's Send button
             st['send_seq'] = st.get('send_seq', 0) + 1
+            st['gh_rounds'] = st.get('gh_rounds', 0) + 1  # wait_for_round tells a round GitHub started from one the user sent
             st.setdefault('send_ids', []).extend(wake)
 
 

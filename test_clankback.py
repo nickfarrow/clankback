@@ -414,6 +414,15 @@ class GhDaemon(unittest.TestCase):
         (c,) = cb.load_json(self.rv.spath, {})['comments'].values()
         self.assertEqual((c['outdated'], c['hunk'], c['offset']), (False, 'h1', 1))
 
+    def test_each_round_a_sync_starts_is_counted(self):
+        self.out = gh_pages(gh_thread('T1', gh_msg(1, 'alice', 'x')))
+        cb.gh_sync(self.rv, self.GH)
+        self.out = gh_pages(gh_thread('T1', gh_msg(1, 'alice', 'x'), gh_msg(2, 'alice', 'and?')))
+        cb.gh_sync(self.rv, self.GH)
+        cb.gh_sync(self.rv, self.GH)  # nothing new
+        st = cb.load_json(self.rv.spath, {})
+        self.assertEqual((st['send_seq'], st['gh_rounds']), (2, 2))
+
     def test_a_post_holds_off_a_sync_until_it_is_recorded(self):
         self.out = '{"id": 5, "html_url": "u5"}'
         self.during = lambda: self.assertFalse(self.rv.gh_lock.acquire(blocking=False))
