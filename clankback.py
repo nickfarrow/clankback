@@ -986,7 +986,7 @@ def wait_for_round(spath, key, desc):
                 # no click since the last round, so only GitHub comments started this one
                 by_gh = st.pop('gh_rounds', 0) == st['send_seq'] - st.get('ack_seq', 0)
                 st['ack_seq'] = st['send_seq']
-                ids = st.pop('send_ids', [])  # always consumed, or a stale list would narrow a later round
+                ids = st.pop('send_ids', [])  # always consumed, or a stale list would widen a later round
                 only = None if st.pop('send_all', False) else set(ids)
                 out = report(st, desc, only, by_gh)
                 if st.pop('finish_requested', False):  # consumed here, so a reopened review does not finish itself on the next Send

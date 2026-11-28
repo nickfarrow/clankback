@@ -206,6 +206,15 @@ class GhMerge(unittest.TestCase):
         self.assertIn('alice on GitHub: or 3', out)
 
 
+class FmtTag(unittest.TestCase):
+    def test_each_tag(self):
+        cases = [({}, ''), ({'gh': {'outdated': False}}, ''), ({'gh': {'outdated': True}}, ' [outdated on GitHub]'),
+                 ({'outdated': True, 'gh': {'outdated': True}}, ' [not in this diff]'),
+                 ({'outdated': True}, ' [OUTDATED: hunk changed since comment]')]
+        for c, tag in cases:
+            self.assertEqual(cb.fmt_tag(c), tag, c)
+
+
 class WaitForRound(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -231,6 +240,16 @@ class WaitForRound(unittest.TestCase):
         out, st = self.round(comments={'aaaaa': thread()}, send_seq=2, ack_seq=0, gh_rounds=1, send_ids=['aaaaa'], send_all=True)
         self.assertNotIn('GitHub', out.split('\n')[0])
         self.assertNotIn('gh_rounds', st)
+
+    def test_send_all_after_a_thread_send_leaves_no_ids_for_the_next_round(self):
+        _, st = self.round(comments={'aaaaa': thread(), 'bbbbb': thread(id='bbbbb', line=9)}, send_seq=2, ack_seq=0,
+                           send_ids=['aaaaa'], send_all=True)
+        self.assertNotIn('send_ids', st)
+        st['comments']['aaaaa']['replies'].append(msg('r1', 'you', 2.0, text='half-typed'))  # the page saves drafts as they are typed
+        st['comments']['bbbbb']['replies'].append(msg('r2', 'you', 2.0, text='done here'))
+        out, _ = self.round(**dict(st, send_seq=3, send_ids=['bbbbb']))
+        self.assertIn('done here', out)
+        self.assertNotIn('half-typed', out)
 
 
 class GhConversation(unittest.TestCase):
