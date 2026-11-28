@@ -165,11 +165,14 @@ class GhMerge(unittest.TestCase):
         self.assertEqual(len(c['replies']), 1)
 
     def test_a_thread_posted_from_here_is_matched_by_its_first_comment(self):
-        self.st['comments']['local'] = {'id': 'local', 'file': 'f.py', 'text': 'mine', 'by': 'you', 'gh_id': 9, 'replies': [],
-                                        'gh': {'top': 9}, 'sent': True}
-        self.merge([gh_thread('T9', gh_msg(9, 'me', 'mine'), gh_msg(10, 'alice', 'ok'))])
+        # as Review.gh_post leaves it: the posted text is a quiet reply, and the thread knows only that reply's id
+        posted = msg('r1', 'you', 2.0, text='posted', gh_id=9, sent=True, quiet=True)
+        self.st['comments']['local'] = thread(id='local', text='mine', by='you', sent=True, replies=[posted],
+                                              gh={'thread': None, 'top': 9, 'url': None, 'resolved': False, 'outdated': False})
+        self.merge([gh_thread('T9', gh_msg(9, 'me', 'posted'), gh_msg(10, 'alice', 'ok'))])
         c = self.only()
-        self.assertEqual((c['gh']['thread'], [r['by'] for r in c['replies']]), ('T9', ['alice']))
+        self.assertEqual((c['gh']['thread'], c['text'], 'gh_id' in c), ('T9', 'mine', False))
+        self.assertEqual([(r['gh_id'], r['text']) for r in c['replies']], [(9, 'posted'), (10, 'ok')])
 
     def test_anchor_matches_text_when_the_line_is_context_locally(self):
         self.merge([gh_thread('T1', gh_msg(1, 'alice', 'x'))])
