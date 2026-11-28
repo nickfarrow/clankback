@@ -48,17 +48,15 @@ async function reloadDiff(quiet) {  // the working tree changed (or a thread arr
   let r; try { r = await (await fetch('/data')).json(); } catch (e) { return; }
   if (!r || !r.files) return;
   diffRev = r.diff_rev;
-  const main = $('#main'), top = main.scrollTop, drafts = {}, act = document.activeElement;
-  const actId = act && act.tagName === 'TEXTAREA' && act.closest('.thread') ? act.closest('.thread').dataset.id : null, sel = actId && [act.selectionStart, act.selectionEnd];
-  $$('.thread').forEach(t => { const ta = t.querySelector('.tfoot textarea'); if (ta && ta.value) drafts[t.dataset.id] = ta.value; });
+  const main = $('#main'), top = main.scrollTop;
   const keep = composer && {...composerAt, text: composer.querySelector('textarea').value}; composer = composerAt = null;
   const wasRendered = new Set(rendered);
-  files.splice(0, files.length, ...r.files); addOrphans(); rendered.clear();
-  buildSidebar(); buildFiles();
-  wasRendered.forEach(i => { if (i < files.length) renderFile(i); });
-  for (const id in drafts) { const ta = $('.thread[data-id="' + id + '"] .tfoot textarea'); if (ta) ta.value = drafts[id]; }
-  if (actId) { const ta = $('.thread[data-id="' + actId + '"] .tfoot textarea'); if (ta) { ta.focus(); ta.setSelectionRange(sel[0], sel[1]); } }
-  if (keep) reopenComposer(keep);
+  keepInput(() => {
+    files.splice(0, files.length, ...r.files); addOrphans(); rendered.clear();
+    buildSidebar(); buildFiles();
+    wasRendered.forEach(i => { if (i < files.length) renderFile(i); });
+    if (keep) reopenComposer(keep);  // inside, so a thread box you were typing in gets its focus back from the composer
+  });
   main.scrollTop = top; refreshCount();
   if (!quiet) toast('The files changed on disk. Diff reloaded.');
 }
@@ -465,25 +463,40 @@ const waiting = c => { const last = (c.replies || []).length ? c.replies[c.repli
 async function sendThread(c) {  // one thread only; the top button sends everything
   await api('/send', {id: c.id}); toast('Sent this thread to the clanker.');
 }
+// A redraw replaces a thread's text boxes: put back what was typed in them, with focus and cursor.
+// A draft box that differs from the draft the page last had holds unsaved typing, so it beats the daemon's draft and is saved;
+// one that doesn't takes the daemon's draft, which may be the clanker's.
+function keepInput(redraw) {
+  const act = document.activeElement || document.body, kept = $$('.thread').map(t => {
+    const ta = t.querySelector('.tfoot textarea'), dt = t.querySelector('.dtext'), c = comments[t.dataset.id], had = (c && c.draft && c.draft.text) || '';
+    return {id: t.dataset.id, reply: ta && ta.value, draft: dt && dt.value !== had ? dt.value : null,
+      focus: act === ta ? '.tfoot textarea' : act === dt ? '.dtext' : null, sel: [act.selectionStart, act.selectionEnd, act.selectionDirection]};
+  });
+  redraw();
+  for (const k of kept) {
+    const c = comments[k.id];
+    if (k.draft != null && c && c.draft && c.draft.text !== k.draft) { c.draft.text = k.draft; api('/draft', {id: k.id, text: k.draft}); mountThread(c); }
+    const t = $('.thread[data-id="' + k.id + '"]'); if (!t) continue;
+    const ta = t.querySelector('.tfoot textarea'); if (ta && k.reply && !ta.value) ta.value = k.reply;
+    const f = k.focus && !act.isConnected && t.querySelector(k.focus); if (f) { f.focus(); f.setSelectionRange(...k.sel); }
+  }
+}
 async function poll() {  // pick up replies and resolves made from the terminal
   let r; try { await flushQueue(); r = await (await fetch('/state')).json(); } catch (e) { return; }
   if (!r || !r.comments) return;
   let changed = false, fresh = null;
-  for (const id in r.comments) {
-    if (JSON.stringify(r.comments[id]) !== JSON.stringify(comments[id])) {
-      const old = $('.thread[data-id="' + id + '"] .tfoot textarea'), draft = old && old.value, had = old && document.activeElement === old && [old.selectionStart, old.selectionEnd];
-      const od = $('.thread[data-id="' + id + '"] .dtext'), typingDraft = od && document.activeElement === od && [od.value, od.selectionStart, od.selectionEnd];  // the user's typing wins over a redraw
-      const before = comments[id] ? unseenIn(comments[id]).length : 0, fromGh = x => [x].concat(x.replies || []).filter(ghAuthor);
-      const arrived = comments[id] ? fromGh(r.comments[id]).slice(fromGh(comments[id]).length) : [];
-      if (arrived.length) toast('New comment from ' + arrived[arrived.length - 1].by + ' on GitHub.');
-      comments[id] = r.comments[id]; mountThread(comments[id]); changed = true;
-      if (!fresh && unseenIn(comments[id]).length > before) fresh = comments[id];
-      const nw = $('.thread[data-id="' + id + '"] .tfoot textarea'); if (nw && draft) nw.value = draft;
-      if (nw && had) { nw.focus(); nw.setSelectionRange(had[0], had[1]); }
-      const nd = typingDraft && $('.thread[data-id="' + id + '"] .dtext'); if (nd) { nd.value = typingDraft[0]; nd.focus(); nd.setSelectionRange(typingDraft[1], typingDraft[2]); }
+  keepInput(() => {
+    for (const id in r.comments) {
+      if (JSON.stringify(r.comments[id]) !== JSON.stringify(comments[id])) {
+        const before = comments[id] ? unseenIn(comments[id]).length : 0, fromGh = x => [x].concat(x.replies || []).filter(ghAuthor);
+        const arrived = comments[id] ? fromGh(r.comments[id]).slice(fromGh(comments[id]).length) : [];
+        if (arrived.length) toast('New comment from ' + arrived[arrived.length - 1].by + ' on GitHub.');
+        comments[id] = r.comments[id]; mountThread(comments[id]); changed = true;
+        if (!fresh && unseenIn(comments[id]).length > before) fresh = comments[id];
+      }
     }
-  }
-  for (const id in comments) if (!r.comments[id]) { delete comments[id]; unmountThread(id); changed = true; }
+    for (const id in comments) if (!r.comments[id]) { delete comments[id]; unmountThread(id); changed = true; }
+  });
   if (changed) refreshCount();
   if (fresh && !$('.pointed') && !typing()) jumpToComment(fresh);  // never yank the page while the user types
   if (r.diff_rev && diffRev && r.diff_rev !== diffRev) await reloadDiff();
@@ -491,7 +504,7 @@ async function poll() {  // pick up replies and resolves made from the terminal
   if (r.focus && r.focus.seq !== focusSeq) { focusSeq = r.focus.seq; showFocus(r.focus); }
   if (JSON.stringify(r.gh || null) !== JSON.stringify(ghInfo)) {
     const was = linked() + '|' + (ghInfo && ghInfo.login); showGh(r.gh);
-    if (was !== linked() + '|' + (ghInfo && ghInfo.login)) $$('.thread').forEach(t => mountThread(comments[t.dataset.id]));  // draft buttons depend on the link
+    if (was !== linked() + '|' + (ghInfo && ghInfo.login)) keepInput(() => $$('.thread').forEach(t => mountThread(comments[t.dataset.id])));  // draft buttons depend on the link
   }
   if (r.status === 'finished' && !finished) { finished = true; $('#done').hidden = false; }
 }
