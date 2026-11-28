@@ -7,8 +7,8 @@ allowed-tools: Bash(python3 ~/.claude/skills/clankback/clankback.py *)
 
 The review is a loop between the user's browser and this terminal. `CB=~/.claude/skills/clankback/clankback.py`
 
-1. Run in the background: `python3 $CB $ARGUMENTS`. It blocks until the user clicks
-   "Send to clanker", then prints the new comments and replies, each with an id like `[k3f9a]`.
+1. Run in the background: `python3 $CB $ARGUMENTS`. It blocks until there is a round to answer
+   (the user's Send or Ask clanker, or a collaborator's new GitHub comment), then prints the new comments and replies, each with an id like `[k3f9a]`.
 2. For each item: do what it asks, then answer in the page, not in the terminal:
        python3 $CB reply <id> "<what you did, or the answer>"
        python3 $CB resolve <id>... ["note"]  once it is fully addressed (note optional)
