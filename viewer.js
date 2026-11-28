@@ -22,10 +22,11 @@ const uid = () => { let id; do { id = Math.random().toString(36).slice(2, 7); } 
 
 async function post(path, body) {
   const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
-  if (!r.ok) throw new Error(r.status);
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j.error || 'error ' + r.status), {status: r.status}); }
   return await r.json();
 }
 // Writes that fail because the daemon is gone wait in localStorage (the port is per review, so the origin is too) and replay when it is back.
+// A write the daemon answers with an error is not kept: it would fail the same way every time.
 const QKEY = 'clankback:queue', queue = (() => { try { return JSON.parse(localStorage.getItem(QKEY)) || []; } catch (e) { return []; } })();
 const saveQueue = () => { try { localStorage.setItem(QKEY, JSON.stringify(queue)); } catch (e) {} };
 async function api(path, body) {
@@ -33,14 +34,18 @@ async function api(path, body) {
     return await post(path, body);
   } catch (e) {
     if (finished) return;
+    if (e.status) { toast('clankback refused that change: ' + e.message); return; }
     if (path !== '/beat' && path !== '/bye') { queue.push({path, body}); saveQueue(); }
     banner('clankback is not running. Your comments are kept in this tab and saved once you re-run /clankback.');
   }
 }
-async function flushQueue() {  // in order; stop at the first failure and try again next poll
-  const n = queue.length;
-  while (queue.length) { await post(queue[0].path, queue[0].body); queue.shift(); saveQueue(); }
-  if (n) { banner(''); toast('clankback is back. ' + n + ' queued change' + (n === 1 ? '' : 's') + ' saved.'); }
+async function flushQueue() {  // in order; stop while the daemon is unreachable and try again next poll; drop a write it refuses
+  const n = queue.length; let refused = 0;
+  while (queue.length) {
+    try { await post(queue[0].path, queue[0].body); } catch (e) { if (!e.status) throw e; refused++; }
+    queue.shift(); saveQueue();
+  }
+  if (n) { banner(''); toast('clankback is back. ' + (n - refused) + ' queued change' + (n - refused === 1 ? '' : 's') + ' saved' + (refused ? ', ' + refused + ' refused' : '') + '.'); }
 }
 let diffRev = D.diff_rev;
 function banner(msg) { const b = $('#banner'); b.textContent = msg; b.hidden = !msg; }
@@ -415,7 +420,7 @@ function draftEl(c) {
 async function postDraft(c, t, btn) {  // never queued for later: a post happens now, on this click, or not at all
   const text = t.querySelector('.dtext').value; if (!text.trim()) return;
   btn.disabled = true; btn.textContent = 'Posting…'; const err = t.querySelector('.draft .err'); err.textContent = '';
-  let r; try { r = await post('/gh/post', {id: c.id, text}); } catch (e) { r = {error: 'clankback is not running, so nothing was posted.'}; }
+  let r; try { r = await post('/gh/post', {id: c.id, text}); } catch (e) { r = {error: e.status ? e.message : 'clankback is not running, so nothing was posted.'}; }
   if (r.error) { btn.disabled = false; btn.textContent = 'Post to GitHub'; err.textContent = r.error; return; }
   toast('Posted to GitHub.'); poll();
 }
