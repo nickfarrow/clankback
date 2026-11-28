@@ -346,7 +346,7 @@ def attach_comments(files, comments):
             c['end_line'] = ln(c['end_offset'])
 
 
-SERVER_OWNED = ('sent', 'resolved_sent', 'gh', 'gh_id', 'draft')
+SERVER_OWNED = ('sent', 'resolved_sent', 'gh', 'gh_id', 'draft', 'shown', 'quiet')
 
 
 def merge_comment(old, c):

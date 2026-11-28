@@ -66,6 +66,12 @@ class MergeComment(unittest.TestCase):
         self.assertTrue(c['resolved_sent'])
         self.assertNotIn('gh', c)
 
+    def test_a_stale_copy_cannot_unshow_a_quiet_reply(self):
+        posted = msg('r1', 'you', 2.0, text='Kept it.', gh_id=101, sent=True, quiet=True, shown=True)
+        stale = msg('r1', 'you', 2.0, text='Kept it.', gh_id=101, sent=True)  # polled before the round printed it
+        c = cb.merge_comment(thread(sent=True, replies=[posted]), thread(sent=True, replies=[stale]))
+        self.assertEqual((c['replies'][0]['shown'], c['replies'][0]['quiet']), (True, True))
+
 
 class Fake:
     def __init__(self, returncode=0, stdout='', stderr=''):
