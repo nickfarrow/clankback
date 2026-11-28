@@ -476,12 +476,13 @@ def gh_merge(st, nodes, login, backlog):
     return wake
 
 
-def gh_sync(spath, gh, files):
+def gh_sync(rv, gh):
     """Pull the pull request's review threads into the review, and start a round for new ones from collaborators."""
     owner, repo = gh['repo'].split('/')
     pages, err = gh_json(['api', 'graphql', '--paginate', '--slurp', '-f', 'owner=' + owner, '-f', 'repo=' + repo,
                           '-F', 'n=%d' % gh['number'], '-f', 'query=' + GH_THREADS], None)
-    with locked_state(spath) as st:
+    # The diff may have been refreshed during the call, so anchor against the one there is now, locking as refresh does.
+    with rv.lock, locked_state(rv.spath) as st:
         g = st.get('gh')
         if not g or g.get('number') != gh['number']:
             return
@@ -493,7 +494,7 @@ def gh_sync(spath, gh, files):
         pr = pages[0]['data']['repository']['pullRequest']
         nodes = [n for p in pages for n in p['data']['repository']['pullRequest']['reviewThreads']['nodes']]
         wake = gh_merge(st, nodes, pages[0]['data']['viewer']['login'], backlog=not g.get('synced'))
-        attach_comments(files, st['comments'])
+        attach_comments(rv.files, st['comments'])
         g.update(login=pages[0]['data']['viewer']['login'], head=pr['headRefOid'], synced=time.time(),
                  conversation=gh_conversation(pr, pages[0]['data']['viewer']['login']))
         g.pop('error', None), g.pop('error_since', None)
@@ -557,6 +558,7 @@ class Review:
         self.files, self.html, self.cache, self.fp, self.port = [], b'', {}, None, None
         self.gh_lookup, self.gh_next, self.gh_busy = True, 0, False  # look the PR up at start and on each page load
         self.posting = threading.Lock()  # one post at a time, so a double click cannot post twice
+        self.gh_lock = threading.Lock()  # a post and a sync never overlap, so a sync cannot import a post before the post records it
 
     def gh_post(self, cid, text):
         """Post the user's draft on thread cid to GitHub, as the user. Called only from the page's Post button."""
@@ -564,6 +566,7 @@ class Review:
             return {'error': 'The draft is empty.'}
         if not self.posting.acquire(blocking=False):
             return {'error': 'Already posting.'}
+        self.gh_lock.acquire()
         try:
             st = load_json(self.spath, {})
             c, gh = st.get('comments', {}).get(cid), st.get('gh') or {}
@@ -585,6 +588,7 @@ class Review:
                     c['gh'] = {'thread': None, 'top': resp['id'], 'url': resp.get('html_url'), 'resolved': False, 'outdated': False}
             return {'ok': True, 'url': resp.get('html_url')}
         finally:
+            self.gh_lock.release()
             self.posting.release()
 
     def gh_tick(self):
@@ -604,7 +608,8 @@ class Review:
                         st.pop('gh', None)
             gh = load_json(self.spath, {}).get('gh') or {}
             if gh.get('number'):
-                gh_sync(self.spath, gh, self.files)
+                with self.gh_lock:
+                    gh_sync(self, gh)
         finally:
             self.gh_busy = False
 

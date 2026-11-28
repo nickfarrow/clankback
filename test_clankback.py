@@ -313,5 +313,49 @@ class GhPost(unittest.TestCase):
         self.assertNotIn('Kept it.', cb.report(st, 'PR #7'))
 
 
+def gh_pages(*threads, login='me'):
+    pr = {'headRefOid': 'abc', 'comments': {'nodes': []}, 'reviews': {'nodes': []},
+          'reviewThreads': {'pageInfo': {'hasNextPage': False}, 'nodes': list(threads)}}
+    return json.dumps([{'data': {'viewer': {'login': login}, 'repository': {'pullRequest': pr}}}])
+
+
+class GhDaemon(unittest.TestCase):
+    """Review.gh_post and gh_sync against a fake gh, with the state in a temporary directory."""
+    GH = {'repo': 'o/r', 'number': 7, 'url': 'https://github.com/o/r/pull/7', 'synced': 1.0}
+    OLD = [{'path': 'f.py', 'hunks': [{'hash': 'h0', 'lines': [[' ', 'a', 1, 1, False]]}]}]
+    NEW = [{'path': 'f.py', 'hunks': [{'hash': 'h1', 'lines': [[' ', 'a', 1, 1, False], ['+', 'B', None, 2, False]]}]}]
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.rv = cb.Review(os.path.join(self.dir.name, 's.json'), {'mode': 'pr', 'root': '/r', 'head_sha': 'sha'}, '/r')
+        self.rv.files = self.OLD
+        cb.save_json(self.rv.spath, {'comments': {}, 'gh': dict(self.GH)})
+        self.real, self.during = cb.run, lambda: None
+        cb.run = self.fake
+
+    def tearDown(self):
+        cb.run = self.real
+        self.dir.cleanup()
+
+    def fake(self, cmd, cwd=None, input=None):
+        self.during()
+        return Fake(stdout=self.out)
+
+    def test_sync_anchors_against_the_diff_as_it_is_after_the_call(self):
+        self.out = gh_pages(gh_thread('T1', gh_msg(1, 'alice', 'why B?')))
+        self.during = lambda: setattr(self.rv, 'files', self.NEW)  # the page refreshed the diff meanwhile
+        cb.gh_sync(self.rv, self.GH)
+        (c,) = cb.load_json(self.rv.spath, {})['comments'].values()
+        self.assertEqual((c['outdated'], c['hunk'], c['offset']), (False, 'h1', 1))
+
+    def test_a_post_holds_off_a_sync_until_it_is_recorded(self):
+        self.out = '{"id": 5, "html_url": "u5"}'
+        self.during = lambda: self.assertFalse(self.rv.gh_lock.acquire(blocking=False))
+        with cb.locked_state(self.rv.spath) as st:
+            st['comments']['aaaaa'] = dict(thread(sent=True, gh={'top': 1}), draft={'text': 'ok'})
+        self.assertEqual(self.rv.gh_post('aaaaa', 'ok'), {'ok': True, 'url': 'u5'})
+        self.assertTrue(self.rv.gh_lock.acquire(blocking=False))
+
+
 if __name__ == '__main__':
     unittest.main()
