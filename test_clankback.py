@@ -320,6 +320,16 @@ class WaitForRound(unittest.TestCase):
         self.assertIn('done here', out)
         self.assertNotIn('half-typed', out)
 
+    def test_a_thread_claude_resolves_is_not_reported_back_to_it(self):
+        cb.save_json(self.spath, {'cwd': '/r', 'comments': {'aaaaa': thread(by='claude', sent=True)}})
+        old, cb.STATE_DIR = cb.STATE_DIR, self.dir.name
+        try:
+            cb.cmd_resolve(['aaaaa'])
+        finally:
+            cb.STATE_DIR = old
+        out, _ = self.round(**dict(cb.load_json(self.spath, {}), send_seq=1, ack_seq=0, send_all=True))
+        self.assertNotIn('aaaaa', out)
+
 
 class GhConversation(unittest.TestCase):
     def test_comments_and_reviews_that_say_something_oldest_first(self):

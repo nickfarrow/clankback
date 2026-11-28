@@ -1060,6 +1060,7 @@ def cmd_resolve(argv, on=True):
             if note:
                 c.setdefault('replies', []).append({'id': new_id(st), 'text': note, 'created': time.time(), 'by': 'claude', 'sent': True, 'seen': False})
             c['resolved'] = on
+            c['resolved_sent'] = on  # Claude did it, so a round must not report it back as the user's resolve
     print(('Resolved' if on else 'Reopened') + ' ' + ' '.join('[%s]' % c for c in ids) + ('.' if not note else ' with a note.'))
 
 
