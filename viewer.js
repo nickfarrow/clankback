@@ -346,7 +346,7 @@ function anchorRow(fi, line) {  // best row for a line whose hunk is gone: same 
 function mountThread(c) {
   const fi = fileIndex(c.file); if (fi < 0) return;
   const hi = hunkIndex(fi, c.hunk);
-  const tr = hi >= 0 ? rowFor(fi, hi, c.end_offset ?? c.offset) : anchorRow(fi, c.end_line ?? c.line);
+  const tr = hi >= 0 ? rowFor(fi, hi, Math.max(c.offset, c.end_offset ?? c.offset)) : anchorRow(fi, Math.max(c.line, c.end_line ?? c.line));  // under a range's last line; one imported from GitHub runs upward from it
   if (!tr) return;
   const cr = commentRowAfter(tr), old = $('.thread[data-id="' + c.id + '"]'), t = threadEl(c);
   if (old && old.parentElement === cr.firstElementChild) old.replaceWith(t);
