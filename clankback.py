@@ -897,8 +897,11 @@ def fmt_tag(c):
     return ' [not in this diff]' if c.get('gh') else ' [OUTDATED: hunk changed since comment]'
 
 
-def report(st, desc, only=None):
-    """Print what the user sent this round (unsent comments and unsent replies) and mark it sent."""
+def report(st, desc, only=None, by_gh=False):
+    """Print what the user sent this round (unsent comments and unsent replies) and mark it sent.
+
+    by_gh: a GitHub sync started the round, not the user.
+    """
     comments = [c for c in st['comments'].values() if only is None or c['id'] in only]
     order = {f['path']: i for i, f in enumerate(st.get('files', []))}
     fresh = [c for c in comments if not c.get('sent') or any(not r.get('sent') for r in c.get('replies', []))
@@ -908,8 +911,8 @@ def report(st, desc, only=None):
     ncom = sum(1 for c in fresh if not c.get('sent'))
     nrep = sum(1 for c in fresh for r in c.get('replies', []) if not r.get('sent'))
     rnd = st.get('ack_seq', 0)
-    out = ['Review round %d: %d new comment%s, %d new repl%s (%s, %s)' % (
-        rnd, ncom, '' if ncom == 1 else 's', nrep, 'y' if nrep == 1 else 'ies', desc, st['cwd'])]
+    out = ['Review round %d%s: %d new comment%s, %d new repl%s (%s, %s)' % (
+        rnd, ', started by a GitHub comment, not the user' if by_gh else '', ncom, '' if ncom == 1 else 's', nrep, 'y' if nrep == 1 else 'ies', desc, st['cwd'])]
     gh = st.get('gh') or {}
     if gh.get('number'):
         out.append('Pull request %s, head %s' % (gh['url'], gh.get('head')))
@@ -922,7 +925,7 @@ def report(st, desc, only=None):
         tag = fmt_tag(c)
         if not c.get('sent') and gh_author(c):
             out.append('- [%s] %s%s%s, %s on GitHub:' % (c['id'], fmt_where(c), fmt_quote(c), tag, c['by']))
-            out.append(indent(c.get('text', '')))
+            out.append(indent(c.get('text', ''), '  > '))  # set apart, so its text cannot pass for an item or heading
             c['sent'] = True
         elif not c.get('sent'):
             if c.get('kind') == 'rewrite':
@@ -975,10 +978,12 @@ def wait_for_round(spath, key, desc):
         st = load_json(spath, {})
         if st.get('send_seq', 0) != st.get('ack_seq', 0):
             with locked_state(spath) as st:
+                # no click since the last round, so only GitHub comments started this one
+                by_gh = st.pop('gh_rounds', 0) == st['send_seq'] - st.get('ack_seq', 0)
                 st['ack_seq'] = st['send_seq']
                 ids = st.pop('send_ids', [])  # always consumed, or a stale list would narrow a later round
                 only = None if st.pop('send_all', False) else set(ids)
-                out = report(st, desc, only)
+                out = report(st, desc, only, by_gh)
                 if st.pop('finish_requested', False):  # consumed here, so a reopened review does not finish itself on the next Send
                     st['status'] = 'finished'
                     out += '\n\nReview finished. The user closed it, so there are no more rounds.'
