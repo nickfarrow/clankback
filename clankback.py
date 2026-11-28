@@ -406,6 +406,7 @@ def gh_json(args, cwd, stdin=None):
         return None, 'gh printed something that is not JSON'
 
 
+# --paginate follows only the reviewThreads cursor, so a thread's comments(first:100) truncates one past 100 comments; rare enough to leave.
 GH_THREADS = '''query($owner:String!,$repo:String!,$n:Int!,$endCursor:String){viewer{login}
 repository(owner:$owner,name:$repo){pullRequest(number:$n){headRefOid
 comments(last:100){nodes{databaseId author{__typename login} body createdAt url}}
