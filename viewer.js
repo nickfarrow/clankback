@@ -349,6 +349,7 @@ function mountThread(c) {
 }
 function unmountThread(id) { const t = $('.thread[data-id="' + id + '"]'); if (!t) return; const cr = t.closest('tr.crow'); t.remove(); if (!cr.firstElementChild.children.length) cr.remove(); }
 const folded = new Set();  // thread ids shown as a one-line tab (page-local, not saved)
+const draftSave = {};  // pending draft-box saves by thread id; post, ask and discard cancel them so a late save can't bring a draft back
 const ghAuthor = x => x.gh_id && x.by && x.by !== 'you' && x.by !== 'claude' ? x.by : null;
 const PALETTE = ['#e3b341', '#d2a8ff', '#ff9bce', '#56d4dd', '#ffa657', '#a5d6ff'];
 function who(x) {  // label, class and colour for whoever wrote a message; each GitHub login keeps one colour
@@ -389,12 +390,12 @@ function threadEl(c) {
     else if (a === 'send') { e.target.disabled = true; e.target.textContent = 'Sent'; sendThread(c); }
     else if (a === 'reply') { const ta = t.querySelector('.tfoot textarea'); if (!ta.value.trim()) return; (c.replies = c.replies || []).push({id: uid(), text: ta.value.trim(), created: Date.now() / 1000, by: 'you'}); save(c); }
     else if (a === 'draft') { const text = t.querySelector('.tfoot textarea').value.trim(); c.draft = {text, claude: null, sent: true}; api('/draft', {id: c.id, text}); mountThread(c); const d = $('.thread[data-id="' + c.id + '"] .dtext'); if (d) d.focus(); }
-    else if (a === 'askd') { const text = t.querySelector('.dtext').value; c.draft = {...c.draft, text, sent: false}; api('/draft', {id: c.id, text, ask: true}); mountThread(c); toast('The clanker will write the draft. You post it.'); }
-    else if (a === 'discard') { if (c.draft.text.trim() && !confirm('Discard this GitHub draft?')) return; delete c.draft; api('/draft', {id: c.id, text: null}); mountThread(c); }
-    else if (a === 'post') postDraft(c, t, e.target);
+    else if (a === 'askd') { clearTimeout(draftSave[c.id]); const text = t.querySelector('.dtext').value; c.draft = {...c.draft, text, sent: false}; api('/draft', {id: c.id, text, ask: true}); mountThread(c); toast('The clanker will write the draft. You post it.'); }
+    else if (a === 'discard') { if (c.draft.text.trim() && !confirm('Discard this GitHub draft?')) return; clearTimeout(draftSave[c.id]); delete c.draft; api('/draft', {id: c.id, text: null}); mountThread(c); }
+    else if (a === 'post') { clearTimeout(draftSave[c.id]); postDraft(c, t, e.target); }
   };
   const dt = t.querySelector('.dtext');
-  if (dt) { let timer; dt.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { c.draft.text = dt.value; api('/draft', {id: c.id, text: dt.value}); }, 400); }; }
+  if (dt) dt.oninput = () => { clearTimeout(draftSave[c.id]); draftSave[c.id] = setTimeout(() => { c.draft.text = dt.value; api('/draft', {id: c.id, text: dt.value}); }, 400); };
   t.querySelector('.tfoot textarea').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) t.querySelector('[data-a="reply"]').click(); };
   t.addEventListener('mouseenter', () => markSeen(c), {once: true});
   return t;
@@ -475,7 +476,7 @@ function keepInput(redraw) {
   redraw();
   for (const k of kept) {
     const c = comments[k.id];
-    if (k.draft != null && c && c.draft && c.draft.text !== k.draft) { c.draft.text = k.draft; api('/draft', {id: k.id, text: k.draft}); mountThread(c); }
+    if (k.draft != null && c && c.draft && c.draft.text !== k.draft) { clearTimeout(draftSave[k.id]); c.draft.text = k.draft; api('/draft', {id: k.id, text: k.draft}); mountThread(c); }
     const t = $('.thread[data-id="' + k.id + '"]'); if (!t) continue;
     const ta = t.querySelector('.tfoot textarea'); if (ta && k.reply && !ta.value) ta.value = k.reply;
     const f = k.focus && !act.isConnected && t.querySelector(k.focus); if (f) { f.focus(); f.setSelectionRange(...k.sel); }
