@@ -2,6 +2,9 @@
 import json
 import os
 import tempfile
+import threading
+import urllib.error
+import urllib.request
 import unittest
 
 import clankback as cb
@@ -355,6 +358,38 @@ class GhDaemon(unittest.TestCase):
             st['comments']['aaaaa'] = dict(thread(sent=True, gh={'top': 1}), draft={'text': 'ok'})
         self.assertEqual(self.rv.gh_post('aaaaa', 'ok'), {'ok': True, 'url': 'u5'})
         self.assertTrue(self.rv.gh_lock.acquire(blocking=False))
+
+    def test_a_post_github_took_is_reported_even_if_the_thread_was_cleared(self):
+        self.out = '{"id": 5, "html_url": "u5"}'
+        with cb.locked_state(self.rv.spath) as st:
+            st['comments']['aaaaa'] = dict(thread(sent=True, gh={'top': 1}), draft={'text': 'ok'})
+        def clear():
+            with cb.locked_state(self.rv.spath) as st:
+                st['comments'] = {}
+        self.during = clear
+        self.assertEqual(self.rv.gh_post('aaaaa', 'ok'), {'ok': True, 'url': 'u5'})
+
+    def post(self, path, body):
+        srv = cb.ThreadingHTTPServer(('127.0.0.1', 0), cb.make_handler(self.rv))
+        self.rv.port = srv.server_address[1]
+        threading.Thread(target=srv.handle_request, daemon=True).start()
+        req = urllib.request.Request('http://127.0.0.1:%d%s' % (self.rv.port, path), json.dumps(body).encode())
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+        finally:
+            srv.server_close()
+
+    def test_a_draft_for_a_cleared_thread_is_ignored(self):
+        self.assertEqual(self.post('/draft', {'id': 'gone', 'text': 'x'}), (200, {'ok': True}))
+        self.assertEqual(cb.load_json(self.rv.spath, {})['comments'], {})
+
+    def test_a_failing_write_gets_an_error_not_a_dropped_connection(self):
+        code, resp = self.post('/comment', {})
+        self.assertEqual((code, resp), (500, {'error': "KeyError: 'comment'"}))
 
 
 if __name__ == '__main__':

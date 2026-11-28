@@ -580,12 +580,13 @@ class Review:
             if err:
                 return {'error': 'GitHub refused it: ' + err}
             with locked_state(self.spath) as st:
-                c = st['comments'][cid]
-                c.setdefault('replies', []).append({'id': new_id(st), 'text': text, 'created': time.time(), 'by': 'you', 'gh_id': resp['id'],
-                                                    'sent': True, 'quiet': True, 'drafted': (c.get('draft') or {}).get('claude')})
-                c.pop('draft', None)
-                if not c.get('gh'):  # the next sync matches the new GitHub thread to this one by its first comment
-                    c['gh'] = {'thread': None, 'top': resp['id'], 'url': resp.get('html_url'), 'resolved': False, 'outdated': False}
+                c = st['comments'].get(cid)
+                if c:  # cleared meanwhile: GitHub has the post all the same, so it still counts as posted
+                    c.setdefault('replies', []).append({'id': new_id(st), 'text': text, 'created': time.time(), 'by': 'you', 'gh_id': resp['id'],
+                                                        'sent': True, 'quiet': True, 'drafted': (c.get('draft') or {}).get('claude')})
+                    c.pop('draft', None)
+                    if not c.get('gh'):  # the next sync matches the new GitHub thread to this one by its first comment
+                        c['gh'] = {'thread': None, 'top': resp['id'], 'url': resp.get('html_url'), 'resolved': False, 'outdated': False}
             return {'ok': True, 'url': resp.get('html_url')}
         finally:
             self.gh_lock.release()
@@ -708,6 +709,12 @@ def make_handler(rv):
                 self._json({'error': 'not found'}, 404)
 
         def do_POST(self):
+            try:
+                self._post()
+            except Exception as e:  # a dropped connection reads to the page as the daemon being down, so it would queue and retry forever
+                self._json({'error': '%s: %s' % (type(e).__name__, e)}, 500)
+
+        def _post(self):
             if not self._trusted():
                 return self._json({'error': 'forbidden'}, 403)
             n = int(self.headers.get('Content-Length') or 0)
@@ -743,8 +750,10 @@ def make_handler(rv):
                         st['comments'] = {}
                         (st.get('gh') or {}).pop('synced', None)  # threads the next sync brings back are backlog, not news
                     elif p == '/draft':  # the user writes, edits or discards a thread's GitHub draft; ask hands it to the clanker
-                        c = st['comments'][body['id']]
-                        if body.get('text') is None:
+                        c = st['comments'].get(body['id'])
+                        if c is None:  # cleared since the page wrote it
+                            pass
+                        elif body.get('text') is None:
                             c.pop('draft', None)
                         else:
                             d = c.setdefault('draft', {'claude': None, 'created': time.time(), 'sent': True})
