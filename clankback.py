@@ -537,6 +537,8 @@ def gh_find_pr(t):
         return None, None
     if 'github.com' not in run(GIT + ['remote', '-v'], t['root']).stdout:  # local check, so a repo with no GitHub remote costs no network call
         return None, None
+    if not t['pr'] and run(GIT + ['symbolic-ref', '-q', 'HEAD'], t['root']).returncode:  # detached (mid-rebase, a checked-out sha): no branch, so no PR, where gh would report an error
+        return None, None
     d, err = gh_json(['pr', 'view'] + ([str(t['pr'])] if t['pr'] else []) + ['--json', 'number,url,headRefOid,state'], t['root'])
     if err:
         return None, (None if 'no pull requests found' in err else err)

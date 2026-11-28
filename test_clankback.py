@@ -121,6 +121,39 @@ class FindPr(unittest.TestCase):
         self.assertEqual(cb.gh_json(['api', 'x'], '/r'), (None, 'Validation Failed; pull_request_review_thread.line could not be resolved'))
 
 
+class FindPrInRepo(unittest.TestCase):
+    """gh_find_pr against a real scratch repo, with a stub gh first on PATH that logs its calls."""
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        d, self.log = self.dir.name, os.path.join(self.dir.name, 'gh.log')
+        os.mkdir(os.path.join(d, 'bin'))
+        with open(os.path.join(d, 'bin', 'gh'), 'w') as fh:
+            fh.write('#!/bin/sh\necho "$@" >> %s\necho "no pull requests found for branch" >&2\nexit 1\n' % self.log)
+        os.chmod(os.path.join(d, 'bin', 'gh'), 0o755)
+        self.path = os.environ['PATH']
+        os.environ['PATH'] = os.path.join(d, 'bin') + os.pathsep + self.path
+        self.root = os.path.join(d, 'repo')
+        for cmd in (['init', '-q', '-b', 'main', self.root], ['-C', self.root, 'remote', 'add', 'origin', 'git@github.com:o/r.git'],
+                    ['-C', self.root, '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'x']):
+            self.assertEqual(cb.run(['git'] + cmd).returncode, 0)
+
+    def tearDown(self):
+        os.environ['PATH'] = self.path
+        self.dir.cleanup()
+
+    def gh_called(self):
+        return os.path.exists(self.log)
+
+    def test_on_a_branch_gh_is_asked(self):
+        self.assertEqual(cb.gh_find_pr({'mode': 'working', 'root': self.root, 'pr': None}), (None, None))
+        self.assertTrue(self.gh_called())
+
+    def test_a_detached_head_has_no_pr_and_makes_no_gh_call(self):
+        cb.run(['git', '-C', self.root, 'checkout', '-q', '--detach'])
+        self.assertEqual(cb.gh_find_pr({'mode': 'working', 'root': self.root, 'pr': None}), (None, None))
+        self.assertFalse(self.gh_called())
+
+
 def gh_msg(i, login, body, assoc='COLLABORATOR', kind='User', hunk='@@ -1,2 +1,2 @@\n a\n+B'):
     return {'databaseId': i, 'author': {'__typename': kind, 'login': login}, 'authorAssociation': assoc, 'body': body,
             'createdAt': '2026-11-20T10:00:%02dZ' % (i % 60), 'diffHunk': hunk, 'url': 'https://github.com/o/r/pull/7#discussion_r%d' % i}
