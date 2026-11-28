@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """clankback: review a local diff in the browser, GitHub-PR style. Stdlib + git only."""
-import sys, os, re, json, base64, hashlib, subprocess, time, threading, html, collections, fcntl, signal, datetime
+import sys, os, re, json, base64, hashlib, subprocess, time, threading, html, collections, fcntl, signal, datetime, secrets
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -566,7 +566,7 @@ class Review:
         self.lock = threading.Lock()
         self.finished = threading.Event()
         self.last_seen = self.bye_at = None
-        self.files, self.html, self.cache, self.fp, self.port = [], b'', {}, None, None
+        self.files, self.page, self.cache, self.fp, self.port = [], (b'', ''), {}, None, None  # page: (html, its script nonce)
         self.gh_lookup, self.gh_next, self.gh_busy = True, 0, False  # look the PR up at start and on each page load
         self.posting = threading.Lock()  # one post at a time, so a double click cannot post twice
         self.gh_lock = threading.Lock()  # a post and a sync never overlap, so a sync cannot import a post before the post records it
@@ -649,8 +649,9 @@ class Review:
                 attach_comments(files, st['comments'])
                 st['files'] = [{'path': f['path'], 'old_path': f['old_path'], 'status': f['status']} for f in files]
                 st['diff_rev'] = rev
-                html_ = render_html(files, st, self.target)
-            self.files, self.cache, self.html = files, {}, html_
+                nonce = secrets.token_urlsafe(18)
+                html_ = render_html(files, st, self.target, nonce)
+            self.files, self.cache, self.page = files, {}, (html_, nonce)  # one attribute, so a page always goes out with its own nonce
             self.fp = self.fingerprint()
 
     def lines(self, fi, frm, to):
@@ -693,14 +694,15 @@ def make_handler(rv):
             if u.path == '/':
                 rv.gh_lookup, rv.gh_next = True, 0  # a reload also picks up a PR opened since
                 rv.refresh()  # every (re)load shows the current diff and comments
+                page, nonce = rv.page
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
-                self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'")
+                self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'nonce-%s'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'" % nonce)
                 self.send_header('X-Content-Type-Options', 'nosniff')
                 self.send_header('Referrer-Policy', 'no-referrer')
-                self.send_header('Content-Length', str(len(rv.html)))
+                self.send_header('Content-Length', str(len(page)))
                 self.end_headers()
-                self.wfile.write(rv.html)
+                self.wfile.write(page)
             elif u.path == '/state':
                 if rv.fingerprint() != rv.fp:
                     rv.refresh()
@@ -813,7 +815,7 @@ def new_side_reader(t):
     return read
 
 
-def render_html(files, state, target):
+def render_html(files, state, target, nonce):
     def rd(n):
         with open(os.path.join(HERE, n), encoding='utf-8') as fh:
             return fh.read()
@@ -821,7 +823,7 @@ def render_html(files, state, target):
             'prefs': load_json(os.path.join(STATE_DIR, 'prefs.json'), {}), 'target': target['desc'],
             'cwd': state['cwd'], 'focus': state.get('focus'), 'diff_rev': state.get('diff_rev'), 'gh': state.get('gh'), 'mode': target['mode'], 'expandable': target['mode'] != 'pr' or bool(target.get('head_sha'))}
     js_data = json.dumps(data, ensure_ascii=False).replace('</', '<\\/')
-    page = rd('viewer.html')
+    page = rd('viewer.html').replace('{{NONCE}}', nonce)  # first, so no inserted text can pick up the nonce
     with open(os.path.join(HERE, 'favicon.ico'), 'rb') as fh:
         icon = base64.b64encode(fh.read()).decode()
     for k, v in (('{{CSS}}', rd('viewer.css')), ('{{JS}}', rd('viewer.js')), ('{{DATA}}', js_data), ('{{TITLE}}', html.escape(os.path.basename(target.get('root') or state['cwd']))), ('{{ICON}}', icon)):
