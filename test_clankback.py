@@ -193,6 +193,18 @@ class GhMerge(unittest.TestCase):
         self.assertEqual(len(body), 5)
         self.assertTrue(all(l.startswith('  > ') for l in body), body)
 
+    def test_a_thread_the_user_started_on_github_is_shown_in_full_once(self):
+        q = 'I am not sure this retry loop terminates when the server returns 503 forever.'
+        self.merge([gh_thread('T1', gh_msg(1, 'me', q), gh_msg(2, 'alice', 'yes, cap at 5'))])
+        self.st['cwd'] = '/r'
+        out = cb.report(self.st, 'PR #7')
+        self.assertIn('earlier thread started by the user on GitHub:\n  > ' + q, out)
+        self.assertIn('alice on GitHub: yes, cap at 5', out)
+        self.merge([gh_thread('T1', gh_msg(1, 'me', q), gh_msg(2, 'alice', 'yes, cap at 5'), gh_msg(3, 'alice', 'or 3'))])
+        out = cb.report(self.st, 'PR #7')
+        self.assertNotIn(q, out)
+        self.assertIn('alice on GitHub: or 3', out)
+
 
 class WaitForRound(unittest.TestCase):
     def setUp(self):
@@ -274,7 +286,7 @@ class GhPost(unittest.TestCase):
     def test_what_the_user_posted_is_shown_once_with_the_thread(self):
         posted = msg('r1', 'you', 2.0, text='Kept it.', gh_id=101, sent=True, quiet=True)
         st = {'cwd': '/r', 'comments': {'aaaaa': thread(sent=True, replies=[posted], draft={'text': '', 'sent': False})}}
-        self.assertIn('> you on GitHub: Kept it.', cb.report(st, 'PR #7'))
+        self.assertIn('> the user on GitHub: Kept it.', cb.report(st, 'PR #7'))
         st['comments']['aaaaa']['draft']['sent'] = False
         self.assertNotIn('Kept it.', cb.report(st, 'PR #7'))
 

@@ -941,6 +941,11 @@ def report(st, desc, only=None, by_gh=False):
                 out.append('- [%s] %s%s%s' % (c['id'], fmt_where(c), fmt_quote(c), tag))
                 out.append(indent(c.get('text', '')))
             c['sent'] = True
+        elif c.get('quiet') and not c.get('shown'):  # started on GitHub, so Claude never had it, and a reply needs its question
+            out.append('- [%s] %s%s%s, earlier thread started by %s on GitHub:' % (
+                c['id'], fmt_where(c), fmt_quote(c), tag, gh_author(c) or 'the user'))
+            out.append(indent(c.get('text') or '', '  > '))
+            c['shown'] = True
         else:
             who = ' (Claude asked)' if c.get('by') == 'claude' else ''
             out.append('- [%s] %s%s, earlier thread%s "%s"' % (c['id'], fmt_where(c), tag, who, (c.get('text') or '')[:60].replace('\n', ' ')))
@@ -955,7 +960,7 @@ def report(st, desc, only=None, by_gh=False):
                 out.append(indent('Claude had said: ' + (said.get('text') or '').strip()))
         for r in c.get('replies', []):
             if not r.get('sent') or (r.get('quiet') and not r.get('shown')):  # a quiet one (the user's own post, say) is context, shown once
-                who = '%s on GitHub' % gh_author(r) if gh_author(r) else 'you on GitHub' if r.get('gh_id') else 'reply'
+                who = '%s on GitHub' % gh_author(r) if gh_author(r) else 'the user on GitHub' if r.get('gh_id') else 'reply'
                 out.append(indent('> %s: ' % who + r.get('text', '').strip().replace('\n', '\n  > ')))
                 r['sent'] = r['shown'] = True
         if c.get('resolved'):
