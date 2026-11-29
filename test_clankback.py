@@ -449,7 +449,13 @@ class GhDaemon(unittest.TestCase):
         self.during = lambda: self.assertFalse(self.rv.gh_lock.acquire(blocking=False))
         with cb.locked_state(self.rv.spath) as st:
             st['comments']['aaaaa'] = dict(thread(sent=True, gh={'top': 1}), draft={'text': 'ok'})
-        self.assertEqual(self.rv.gh_post('aaaaa', 'ok'), {'ok': True, 'url': 'u5'})
+        saves, real = [], cb.save_json
+        cb.save_json = lambda path, data: (saves.append(self.rv.gh_lock.locked()), real(path, data))
+        try:
+            self.assertEqual(self.rv.gh_post('aaaaa', 'ok'), {'ok': True, 'url': 'u5'})
+        finally:
+            cb.save_json = real
+        self.assertEqual(saves[-1:], [True])  # the post is recorded before a sync may run
         self.assertTrue(self.rv.gh_lock.acquire(blocking=False))
 
     def test_a_post_github_took_is_reported_even_if_the_thread_was_cleared(self):
