@@ -535,10 +535,8 @@ def gh_post_request(c, gh, files, head):
         l = h['lines'][min(off, len(h['lines']) - 1)]
         left = l[0] == '-' or (l[0] == ' ' and c.get('side') == 'old')
         return ('LEFT', l[2]) if left else ('RIGHT', l[3])
-    a = end(c['offset'])
-    b = end(c['end_offset']) if c.get('end_offset') is not None else a
-    if a[0] == b[0] and a[1] > b[1]:  # a range dragged upwards
-        a, b = b, a
+    lo, hi = sorted((c['offset'], c['end_offset'] if c.get('end_offset') is not None else c['offset']))  # a range dragged upwards; diff order holds across sides, line numbers don't
+    a, b = end(lo), end(hi)
     body = {'commit_id': head, 'path': c['file'], 'side': b[0], 'line': b[1]}
     if a != b:
         body.update(start_side=a[0], start_line=a[1])

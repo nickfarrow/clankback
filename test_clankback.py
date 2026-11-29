@@ -379,6 +379,9 @@ class GhPost(unittest.TestCase):
     def test_range_dragged_upwards(self):
         self.assertEqual(self.req(offset=3, end_offset=2)[1], {'commit_id': 'sha', 'path': 'f.py', 'side': 'RIGHT', 'line': 3, 'start_side': 'RIGHT', 'start_line': 2})
 
+    def test_range_dragged_upwards_across_sides(self):
+        self.assertEqual(self.req(offset=2, end_offset=1)[1], {'commit_id': 'sha', 'path': 'f.py', 'side': 'RIGHT', 'line': 2, 'start_side': 'LEFT', 'start_line': 2})
+
     def test_new_comment_needs_pr_mode_and_a_live_line(self):
         self.assertIsNone(self.req(head=None)[0])
         self.assertIsNone(self.req(outdated=True)[0])
