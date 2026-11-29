@@ -673,7 +673,7 @@ function buildConvo(list) {  // the pull request's conversation tab on GitHub, w
   const ms = (ghInfo && ghInfo.conversation) || [];
   if (!ms.length) list.innerHTML = '<div class="note">No conversation on the pull request yet.</div>';
   ms.forEach(m => {
-    const w = who(m), st = m.kind === 'review' ? STATES[m.state] || [m.state.toLowerCase(), ''] : null;
+    const w = who(m), st = m.kind === 'review' ? STATES[m.state] || [esc(m.state.toLowerCase()), ''] : null;
     list.append(el('div', {class: 'sumitem convo' + w.cls, style: w.style},
       '<div class="where"><span class="by">' + esc(w.name) + '</span>' + (st ? ' · <span class="' + st[1] + '">' + st[0] + '</span>' : '') + ' · ' + new Date(m.created * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) +
       ' · <a href="' + esc(m.url) + '" target="_blank" rel="noopener">open</a></div>' + (m.text.trim() ? '<div class="txt">' + fmt(m.text) + '</div>' : '')));
