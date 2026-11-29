@@ -12,7 +12,7 @@ The review is a loop between the user's browser and this terminal. `CB=~/.claude
 2. For each item: do what it asks, then answer in the page, not in the terminal:
        python3 $CB reply <id> "<what you did, or the answer>"
        python3 $CB resolve <id>... ["note"]  once it is fully addressed (note optional)
-   The user reads each reply and note in the page beside its line, without this terminal or your working. Write it to stand alone in plain sentences, with no shorthand, labels or thread ids. Line breaks and `code` render, so give an answer with several parts short paragraphs; a trivial item needs only a word or two.
+   The user reads each reply and note in the page beside its line, without this terminal or your working. Write it to stand alone in plain sentences, with no shorthand, labels or thread ids. Line breaks, `code`, **bold**, `- ` bullets and `## ` headings render: give an answer with several parts short paragraphs, each opened with a bold lead-in where that helps scanning, and keep headings for long answers; a trivial item needs only a word or two.
    If an answer rests on something outside the diff (another file, a spec, an earlier discussion), look it up before replying: on disk, on the web or with a subagent. The user takes a reply as checked.
    If something is unclear, ask in the reply and leave it unresolved.
    A thread marked (resolved) that carries a new reply still needs acting on: the user

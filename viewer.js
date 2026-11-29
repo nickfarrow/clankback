@@ -3,20 +3,22 @@ const D = window.DATA, files = D.files, comments = D.comments || {}, viewed = ne
 let view = (D.prefs && D.prefs.view) || 'unified', finished = false, focusRow = null, drag = null, activeFile = 0;
 const $ = (s, r) => (r || document).querySelector(s), $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const esc = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-// A small markdown subset, GitHub-style: code, bold, italics, links, bullets.
+// A small markdown subset, GitHub-style: code, bold, italics, links, bullets, headings.
 // Code spans and links are split out in one pass and never scanned by the other rules: a rule that rescans an href can close it early.
 const inline = s => s
   .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
   .replace(/(^|[\s(])[_*]([^_*\n]+)[_*](?=[\s.,;:!?)]|$)/g, '$1<i>$2</i>')
   .replace(/(^|\n)[-*] /g, '$1• ')
-  .replace(/<[^>]*>|(?<![\w\/])([a-z0-9]{5})(?![\w\/])/g, (m, id) => id && comments[id] ? '<a class="ref" data-id="' + id + '" title="' + esc(where(comments[id]) + ': ' + comments[id].text.slice(0, 80)) + '">' + id + '</a>' : m);  // a thread id becomes a link to that thread
+  .replace(/<[^>]*>|(?<![\w\/])([a-z0-9]{5})(?![\w\/])/g, (m, id) => id && comments[id] ? '<a class="ref" data-id="' + id + '" title="' + esc(where(comments[id]) + ': ' + comments[id].text.slice(0, 80).replace(/\s+/g, ' ')) + '">' + id + '</a>' : m);  // a thread id becomes a link to that thread
 const link = (href, text) => '<a href="' + href + '" target="_blank" rel="noopener">' + text + '</a>';
 const fmt = s => esc(s).split(/(```[^\n]*\n[\s\S]*?```\n?|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)`]+\)|(?<=^|[\s(])https?:\/\/[^\s<)`]+)/g).map((p, i) => i % 2
   ? p.startsWith('```') ? '<pre>' + p.replace(/^```[^\n]*\n/, '').replace(/```\n?$/, '').replace(/\n$/, '') + '</pre>'
     : p[0] === '`' ? '<code>' + p.slice(1, -1) + '</code>'
     : p[0] === '[' ? link(p.slice(p.indexOf('](') + 2, -1), p.slice(1, p.indexOf('](')).replace(/`([^`\n]+)`/g, '<code>$1</code>'))
     : link(p, p)
-  : inline(p)).join('');
+  : inline(p)).join('')
+  // A heading takes its whole line, links and code included, so it is marked once the line is built; never inside a code block.
+  .split(/(<pre>[\s\S]*?<\/pre>)/).map((p, i) => i % 2 ? p : p.replace(/(^|\n)#{1,4} ([^\n]+)/g, '$1<span class="h">$2</span>')).join('');
 const el = (tag, attrs, html) => { const e = document.createElement(tag); if (attrs) for (const k in attrs) { if (k === 'class') e.className = attrs[k]; else if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); } if (html != null) e.innerHTML = html; return e; };
 const uid = () => { let id; do { id = Math.random().toString(36).slice(2, 7); } while (comments[id]); return id; };
 

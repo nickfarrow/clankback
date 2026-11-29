@@ -133,9 +133,10 @@ tr.crow:not(:has(.thread:not(.tab))) td { padding-top:3px !important; padding-bo
 .cmt.claude { background:var(--accent-bg); }
 .cmt.gh { box-shadow:inset 3px 0 0 var(--who); } .cmt.gh .meta .by, .thread.tab .by.gh { color:var(--who); }  /* other people on GitHub, one colour each */
 .cmt .meta a { color:var(--muted); } .cmt .meta a:hover { color:var(--accent); }
-.cmt .meta { color:var(--muted); font-size:11px; margin-bottom:4px; display:flex; gap:8px; align-items:center; }
+.cmt .meta { color:var(--muted); font-size:11px; margin-bottom:6px; display:flex; gap:8px; align-items:center; }
 .cmt .meta .grow { flex:1; }
-.cmt .meta .by { font-weight:600; color:var(--fg); }
+.cmt .meta .by { font-weight:700; font-size:12.5px; color:var(--fg); }
+.cmt.claude .meta .by { color:var(--accent); }
 .cmt .meta .q, .cmt .meta .unsent { color:var(--accent); }
 .cmt .meta .out { color:var(--muted); }
 .cmt .meta button { padding:0 3px; font-size:11px; }
@@ -148,6 +149,7 @@ tr.crow:not(:has(.thread:not(.tab))) td { padding-top:3px !important; padding-bo
 .txt code { font-family:var(--font); font-size:.92em; background:var(--panel2); border:1px solid var(--border); border-radius:4px; padding:0 4px; }
 .txt pre { margin:4px 0; padding:6px 9px; background:var(--panel2); border:1px solid var(--border); border-radius:6px; font-family:var(--font); font-size:12px; overflow:auto; }
 .thread.tab .txt code { background:none; border:none; padding:0; }
+.txt .h { font-weight:700; font-size:1.05em; color:var(--fg); }
 .txt a { color:var(--accent); text-decoration:none; } .txt a:hover { text-decoration:underline; }
 .txt a.ref { font-family:var(--font); font-size:.92em; border-bottom:1px dotted; cursor:pointer; }
 .draft { padding:8px 11px; border-top:1px dashed var(--accent-line); background:var(--panel); }
