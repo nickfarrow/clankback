@@ -352,11 +352,16 @@ function mountThread(c) {
   const tr = hi >= 0 ? rowFor(fi, hi, Math.max(c.offset, c.end_offset ?? c.offset)) : anchorRow(fi, Math.max(c.line, c.end_line ?? c.line));  // under a range's last line; one imported from GitHub runs upward from it
   if (!tr) return;
   const cr = commentRowAfter(tr), old = $('.thread[data-id="' + c.id + '"]'), t = threadEl(c);
+  const was = old && old.querySelector('.tfoot textarea'), ta = t.querySelector('.tfoot textarea');
+  if (was && was.value) typed[c.id] = was.value;  // a fold has no reply box, so keep what was typed until it opens again
+  if (ta && typed[c.id]) { ta.value = typed[c.id]; delete typed[c.id]; }
   if (old && old.parentElement === cr.firstElementChild) old.replaceWith(t);
   else { if (old) unmountThread(c.id); cr.firstElementChild.append(t); }  // the thread may have followed its line to another row
 }
 function unmountThread(id) { const t = $('.thread[data-id="' + id + '"]'); if (!t) return; const cr = t.closest('tr.crow'); t.remove(); if (!cr.firstElementChild.children.length) cr.remove(); }
 const folded = new Set();  // thread ids shown as a one-line tab (page-local, not saved)
+const typed = {};  // reply text by thread id, carried across a redraw or a fold
+const postState = {};  // thread id → {busy} while a post is in flight, or {error} after GitHub refused it; kept here so a redraw shows it
 const draftSave = {};  // pending draft-box saves by thread id; post, ask and discard cancel them so a late save can't bring a draft back
 // The daemon stores GitHub authors as '@login', so a login can't pass for 'you' or 'claude'; older state has bare logins.
 const ghAuthor = x => x.gh_id && x.by && x.by !== 'you' && x.by !== 'claude' ? '@' + x.by.replace(/^@/, '') : null;
@@ -395,16 +400,16 @@ function threadEl(c) {
   t.onclick = e => {
     const a = e.target.dataset.a; if (!a) return;
     if (a === 'fold') { folded.add(c.id); mountThread(c); refreshCount(); }
-    else if (a === 'resolve') { const ta = t.querySelector('.tfoot textarea'), msg = ta.value.trim(); if (msg) (c.replies = c.replies || []).push({id: uid(), text: msg, created: Date.now() / 1000, by: 'you'}); c.resolved = !c.resolved; save(c); }  // a reply typed here queues like Reply; the thread's Send button sends it now
+    else if (a === 'resolve') { const ta = t.querySelector('.tfoot textarea'), msg = ta.value.trim(); if (msg) (c.replies = c.replies || []).push({id: uid(), text: msg, created: Date.now() / 1000, by: 'you'}); ta.value = ''; c.resolved = !c.resolved; save(c); }  // a reply typed here queues like Reply; the thread's Send button sends it now
     else if (a === 'send') { e.target.disabled = true; e.target.textContent = 'Sent'; sendThread(c); }
-    else if (a === 'reply') { const ta = t.querySelector('.tfoot textarea'); if (!ta.value.trim()) return; (c.replies = c.replies || []).push({id: uid(), text: ta.value.trim(), created: Date.now() / 1000, by: 'you'}); save(c); }
-    else if (a === 'draft') { const text = t.querySelector('.tfoot textarea').value.trim(); c.draft = {text, claude: null, sent: true}; api('/draft', {id: c.id, text}); mountThread(c); const d = $('.thread[data-id="' + c.id + '"] .dtext'); if (d) d.focus(); }
+    else if (a === 'reply') { const ta = t.querySelector('.tfoot textarea'); if (!ta.value.trim()) return; (c.replies = c.replies || []).push({id: uid(), text: ta.value.trim(), created: Date.now() / 1000, by: 'you'}); ta.value = ''; save(c); }
+    else if (a === 'draft') { const ta = t.querySelector('.tfoot textarea'), text = ta.value.trim(); ta.value = ''; c.draft = {text, claude: null, sent: true}; api('/draft', {id: c.id, text}); mountThread(c); const d = $('.thread[data-id="' + c.id + '"] .dtext'); if (d) d.focus(); }
     else if (a === 'askd') { clearTimeout(draftSave[c.id]); const text = t.querySelector('.dtext').value; c.draft = {...c.draft, text, sent: false}; api('/draft', {id: c.id, text, ask: true}); mountThread(c); toast('The clanker will write the draft. You post it.'); }
     else if (a === 'discard') { if (c.draft.text.trim() && !confirm('Discard this GitHub draft?')) return; clearTimeout(draftSave[c.id]); delete c.draft; api('/draft', {id: c.id, text: null}); mountThread(c); }
-    else if (a === 'post') { clearTimeout(draftSave[c.id]); postDraft(c, t, e.target); }
+    else if (a === 'post') { clearTimeout(draftSave[c.id]); postDraft(c, t); }
   };
   const dt = t.querySelector('.dtext');
-  if (dt) dt.oninput = () => { clearTimeout(draftSave[c.id]); draftSave[c.id] = setTimeout(() => { c.draft.text = dt.value; api('/draft', {id: c.id, text: dt.value}); }, 400); };
+  if (dt) dt.oninput = () => { if (postState[c.id] && postState[c.id].error) { delete postState[c.id]; t.querySelector('.draft .err').textContent = ''; } clearTimeout(draftSave[c.id]); draftSave[c.id] = setTimeout(() => { c.draft.text = dt.value; api('/draft', {id: c.id, text: dt.value}); }, 400); };
   t.querySelector('.tfoot textarea').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) t.querySelector('[data-a="reply"]').click(); };
   t.addEventListener('mouseenter', () => markSeen(c), {once: true});
   return t;
@@ -416,17 +421,20 @@ const canPost = c => linked() && (!!(c.gh && c.gh.top) || (D.mode === 'pr' && !c
 const canDraft = c => !c.draft && canPost(c);
 function draftEl(c) {
   const d = c.draft; if (!d) return '';
+  const ps = postState[c.id] || {};
   const why = !linked() ? 'This review is not linked to a pull request.' : canPost(c) ? '' : D.mode === 'pr' ? 'This line is no longer in the diff.' : 'A new line comment can only be posted from a review of the pull request itself: /clankback ' + ghInfo.number;
   return '<div class="draft"><div class="meta"><span><span class="by">Draft for GitHub</span>' + (d.sent === false ? ' · <span class="q">the clanker is writing it</span>' : d.claude != null && d.claude === d.text ? ' · written by the clanker' : '') +
     ' · posts as ' + esc((ghInfo && ghInfo.login) || 'you') + '</span></div><textarea class="dtext" placeholder="What should GitHub see?">' + esc(d.text || '') + '</textarea>' +
-    '<div class="row"><button class="small primary" data-a="post"' + (why ? ' disabled title="' + esc(why) + '"' : '') + '>Post to GitHub</button><button class="small" data-a="askd" title="Ask the clanker to write or polish this draft">Ask clanker</button><button class="small" data-a="discard">Discard</button><span class="err">' + esc(why) + '</span></div></div>';
+    '<div class="row"><button class="small primary" data-a="post"' + (why ? ' disabled title="' + esc(why) + '"' : ps.busy ? ' disabled' : '') + '>' + (ps.busy ? 'Posting…' : 'Post to GitHub') + '</button><button class="small" data-a="askd" title="Ask the clanker to write or polish this draft">Ask clanker</button><button class="small" data-a="discard">Discard</button><span class="err">' + esc(ps.error || why) + '</span></div></div>';
 }
-async function postDraft(c, t, btn) {  // never queued for later: a post happens now, on this click, or not at all
-  const text = t.querySelector('.dtext').value; if (!text.trim()) return;
-  btn.disabled = true; btn.textContent = 'Posting…'; const err = t.querySelector('.draft .err'); err.textContent = '';
-  let r; try { r = await post('/gh/post', {id: c.id, text}); } catch (e) { r = {error: e.status ? e.message : 'clankback is not running, so nothing was posted.'}; }
-  if (r.error) { btn.disabled = false; btn.textContent = 'Post to GitHub'; err.textContent = r.error; return; }
-  toast('Posted to GitHub.'); poll();
+async function postDraft(c, t) {  // never queued for later: a post happens now, on this click, or not at all
+  const text = t.querySelector('.dtext').value; if (!text.trim() || (postState[c.id] || {}).busy) return;
+  c.draft.text = text; postState[c.id] = {busy: true}; mountThread(c);  // the text saved first, so a refused post leaves it in the box
+  let r; try { await post('/draft', {id: c.id, text}); r = await post('/gh/post', {id: c.id, text}); } catch (e) { r = {error: e.status ? e.message : 'clankback is not running, so nothing was posted.'}; }
+  if (r.error) postState[c.id] = {error: r.error}; else delete postState[c.id];
+  const now = comments[c.id]; if (now && now.draft && r.error) now.draft.text = text;
+  if (now) mountThread(now);  // a poll may have replaced the thread while the post ran
+  if (!r.error) { toast('Posted to GitHub.'); poll(); }
 }
 function save(c) { comments[c.id] = c; mountThread(c); const p = api('/comment', {comment: c}); refreshCount(); return p; }
 const unseenIn = c => [c].concat(c.replies || []).filter(x => x.by === 'claude' && x.seen === false);
@@ -479,14 +487,15 @@ async function sendThread(c) {  // one thread only; the top button sends everyth
 function keepInput(redraw) {
   const act = document.activeElement || document.body, kept = $$('.thread').map(t => {
     const ta = t.querySelector('.tfoot textarea'), dt = t.querySelector('.dtext'), c = comments[t.dataset.id], had = (c && c.draft && c.draft.text) || '';
-    return {id: t.dataset.id, reply: ta && ta.value, draft: dt && dt.value !== had ? dt.value : null,
+    return {id: t.dataset.id, el: t, reply: ta && ta.value, draft: dt && dt.value !== had ? dt.value : null,
       focus: act === ta ? '.tfoot textarea' : act === dt ? '.dtext' : null, sel: [act.selectionStart, act.selectionEnd, act.selectionDirection]};
   });
   redraw();
   for (const k of kept) {
     const c = comments[k.id];
-    if (k.draft != null && c && c.draft && c.draft.text !== k.draft) { clearTimeout(draftSave[k.id]); c.draft.text = k.draft; api('/draft', {id: k.id, text: k.draft}); mountThread(c); }
-    const t = $('.thread[data-id="' + k.id + '"]'); if (!t) continue;
+    const t = $('.thread[data-id="' + k.id + '"]'); if (!t || t === k.el) continue;  // not redrawn: the box and its pending save are untouched
+    const dt = t.querySelector('.dtext');
+    if (k.draft != null && dt && c && c.draft && c.draft.text !== k.draft) { clearTimeout(draftSave[k.id]); c.draft.text = dt.value = k.draft; api('/draft', {id: k.id, text: k.draft}); }
     const ta = t.querySelector('.tfoot textarea'); if (ta && k.reply && !ta.value) ta.value = k.reply;
     const f = k.focus && !act.isConnected && t.querySelector(k.focus); if (f) { f.focus(); f.setSelectionRange(...k.sel); }
   }
