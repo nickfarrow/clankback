@@ -4,6 +4,7 @@ let view = (D.prefs && D.prefs.view) || 'unified', finished = false, focusRow = 
 const $ = (s, r) => (r || document).querySelector(s), $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const esc = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
 // A small markdown subset, GitHub-style: code, bold, italics, links, bullets, headings.
+// A bare link ends before trailing punctuation, so a sentence's full stop is not part of it.
 // Code spans and links are split out in one pass and never scanned by the other rules: a rule that rescans an href can close it early.
 const inline = s => s
   .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
@@ -11,7 +12,7 @@ const inline = s => s
   .replace(/(^|\n)[-*] /g, '$1• ')
   .replace(/<[^>]*>|(?<![\w\/])([a-z0-9]{5})(?![\w\/])/g, (m, id) => id && comments[id] ? '<a class="ref" data-id="' + id + '" title="' + esc(where(comments[id]) + ': ' + comments[id].text.slice(0, 80).replace(/\s+/g, ' ')) + '">' + id + '</a>' : m);  // a thread id becomes a link to that thread
 const link = (href, text) => '<a href="' + href + '" target="_blank" rel="noopener">' + text + '</a>';
-const fmt = s => esc(s).split(/(```[^\n]*\n[\s\S]*?```\n?|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)`]+\)|(?<=^|[\s(])https?:\/\/[^\s<)`]+)/g).map((p, i) => i % 2
+const fmt = s => esc(s).split(/(```[^\n]*\n[\s\S]*?```\n?|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)`]+\)|(?<=^|[\s(])https?:\/\/[^\s<)`]*[^\s<)`.,;:!?])/g).map((p, i) => i % 2
   ? p.startsWith('```') ? '<pre>' + p.replace(/^```[^\n]*\n/, '').replace(/```\n?$/, '').replace(/\n$/, '') + '</pre>'
     : p[0] === '`' ? '<code>' + p.slice(1, -1) + '</code>'
     : p[0] === '[' ? link(p.slice(p.indexOf('](') + 2, -1), p.slice(1, p.indexOf('](')).replace(/`([^`\n]+)`/g, '<code>$1</code>'))
