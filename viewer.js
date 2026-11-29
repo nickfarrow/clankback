@@ -386,7 +386,7 @@ function threadEl(c) {
   const cm = (text, meta, extra, cls, body, style) => '<div class="cmt' + (cls || '') + '"' + (style ? ' style="' + style + '"' : '') + '><div class="meta"><span>' + meta + '</span><span class="grow"></span>' + (extra || '') + '</div>' + (body || '<div class="txt">' + fmt(text) + '</div>') + '</div>';
   const rwBody = c => '<div class="rw"><div class="from">' + esc(c.selected) + '</div><div class="to">' + esc(c.text) + '</div></div>';
   const body = c.kind === 'rewrite' ? rwBody(c) : c.selected ? '<pre class="quote">' + esc(c.selected) + '</pre><div class="txt">' + fmt(c.text) + '</div>' : '';
-  const unsent = x => (x.sent ? '' : ' <span class="unsent">· unsent</span>') + (x === c && c.outdated ? ' <span class="out">· ' + (c.gh ? 'not in this diff' : 'OUTDATED, line changed since') + '</span>' : '');
+  const unsent = x => (x.sent ? '' : ' <span class="unsent">· ' + (ghAuthor(x) ? 'not sent to the clanker' : 'unsent') + '</span>') + (x === c && c.outdated ? ' <span class="out">· ' + (c.gh ? 'not in this diff' : 'OUTDATED, line changed since') + '</span>' : '');
   const fold = '<button data-a="fold" class="car up" title="Collapse thread"></button>';
   const onGh = c.gh ? (c.gh.resolved && !c.resolved ? ' · <span class="res">resolved on GitHub</span>' : '') + (c.gh.outdated ? ' · outdated on GitHub' : '') + ' · <a href="' + esc(c.gh.url) + '" target="_blank" rel="noopener">open</a>' : '';
   t.innerHTML = (c.by === 'claude'
@@ -508,7 +508,7 @@ async function poll() {  // pick up replies and resolves made from the terminal
     for (const id in r.comments) {
       if (JSON.stringify(r.comments[id]) !== JSON.stringify(comments[id])) {
         const before = comments[id] ? unseenIn(comments[id]).length : 0, fromGh = x => [x].concat(x.replies || []).filter(ghAuthor);
-        const arrived = comments[id] ? fromGh(r.comments[id]).slice(fromGh(comments[id]).length) : [];
+        const arrived = fromGh(r.comments[id]).slice(comments[id] ? fromGh(comments[id]).length : 0).filter(x => !x.quiet);  // a new thread too; not your own posts or resolved threads
         if (arrived.length) toast('New comment from ' + ghAuthor(arrived[arrived.length - 1]) + ' on GitHub.');
         comments[id] = r.comments[id]; mountThread(comments[id]); changed = true;
         if (!fresh && unseenIn(comments[id]).length > before) fresh = comments[id];
