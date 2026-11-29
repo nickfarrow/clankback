@@ -31,17 +31,19 @@ def die(msg):
 # ---------------------------------------------------------------- arguments / target
 
 def parse_args(argv):
-    opts = {'staged': False, 'resume': False, 'discard': False}
+    opts = {'staged': False, 'resume': False, 'discard': False, 'adopt': None}
     pos, paths, dd = [], [], False
     for a in argv:
         if dd:
             paths.append(a)
         elif a == '--':
             dd = True
+        elif a.startswith('--adopt='):
+            opts['adopt'] = a[8:]
         elif a.startswith('--'):
             k = a[2:]
             if k not in opts:
-                die('Unknown option %s. Options: --staged --resume --discard' % a)
+                die('Unknown option %s. Options: --staged --resume --discard --adopt=<key>' % a)
             opts[k] = True
         else:
             pos.append(a)
@@ -281,6 +283,33 @@ def locked_state(path):
         yield st
         st['updated'] = time.time()
         save_json(path, st)
+
+
+def repo_id(root):
+    """What makes two checkouts one repository, so a review from a worktree or another clone can be found again: origin's URL, else the shared .git."""
+    if not root or not os.path.isdir(root):
+        return None
+    r = run(GIT + ['remote', 'get-url', 'origin'], root)
+    if r.returncode == 0 and r.stdout.strip():
+        return r.stdout.strip()
+    return run(GIT + ['rev-parse', '--path-format=absolute', '--git-common-dir'], root).stdout.strip() or None
+
+
+def adopt(st, key, old_key, files):
+    """Move another saved review's threads into this one, authors and ids intact, each placed by its line's text in this diff."""
+    if old_key == key or not os.path.exists(state_path(old_key)):
+        die('No other saved review %s to adopt.' % old_key)
+    info = run_info(old_key)
+    if info:  # adopting takes the review over, as --discard would
+        os.kill(info['pid'], signal.SIGTERM)
+    with locked_state(state_path(old_key)) as old:
+        moved = {i: c for i, c in old.get('comments', {}).items() if i not in st['comments']}
+        for c in moved.values():
+            c['hunk'] = None  # the old review's hunks mean nothing here, so each thread finds its line by text
+        attach_comments(files, moved)
+        st['comments'].update(moved)
+        old['comments'], old['status'], old['adopted_into'] = {}, 'finished', key  # moved, not copied: a reply finds a thread by its id
+    return len(moved)
 
 
 def pending_reviews():
@@ -1220,6 +1249,11 @@ def main(argv):
         print('Discarded saved review for %s.' % t['desc'])
         return
     notes = []
+    if opts['adopt']:  # works on an open review too: its page picks the threads up at the next poll
+        files = parse_diff(produce_diff(t, cwd))
+        with locked_state(spath) as st:
+            n = adopt(st, key, opts['adopt'], files)
+        notes.append('Moved %d thread%s here from review %s.' % (n, '' if n == 1 else 's', opts['adopt']))
     info = run_info(key)
     if not info:
         files = parse_diff(produce_diff(t, cwd))
@@ -1228,16 +1262,22 @@ def main(argv):
             return
         with locked_state(spath) as st:
             resumed = st.get('status') if st.get('comments') else None
-            st.update(status='pending', finish_requested=False, cwd=cwd, argv=[a for a in argv if a != '--resume'], target=t['desc'], key=key, t=t, created=st.get('created', time.time()))
+            st.update(status='pending', finish_requested=False, cwd=cwd, argv=[a for a in argv if a != '--resume' and not a.startswith('--adopt=')], target=t['desc'], key=key, t=t, created=st.get('created', time.time()), repo=repo_id(t['root']))
         info = spawn_daemon(spath, key)
         open_browser(info['url'])
         if resumed:
             notes.append('%s review with %d comment%s.' % ('Reopened finished' if resumed == 'finished' else 'Resumed pending', len(st['comments']), '' if len(st['comments']) == 1 else 's'))
-        for p in pending_reviews():
-            if p.get('key') != key:
-                notes.append('Also pending: %s in %s (%d comments). `--resume` reopens the most recent.' % (p.get('target'), p.get('cwd'), len(p.get('comments', {}))))
-                break
+        others = [p for p in pending_reviews() if p.get('key') != key]
+        same = [p for p in others if p.get('comments') and st['repo'] and (p.get('repo') or repo_id((p.get('t') or {}).get('root'))) == st['repo']]
+        if same and not st['comments']:  # the same work opened another way (a worktree, a PR number): its comments are in another review
+            p = same[0]
+            notes.append('A saved review of this repository has %d comment%s: %s in %s. Re-run with --adopt=%s to move its threads here.' % (len(p['comments']), '' if len(p['comments']) == 1 else 's', p.get('target'), p.get('cwd'), p['key']))
+        elif others:
+            p = others[0]
+            notes.append('Also pending: %s in %s (%d comments). `--resume` reopens the most recent.' % (p.get('target'), p.get('cwd'), len(p.get('comments', {}))))
         print('\n'.join(['Opened %s at %s' % (t['desc'], info['url'])] + notes), flush=True)  # before blocking, so a background caller can announce it
+    elif notes:
+        print('\n'.join(notes), flush=True)
     print(wait_for_round(spath, key, t['desc']))
 
 

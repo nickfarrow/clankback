@@ -400,6 +400,28 @@ class GhPost(unittest.TestCase):
         self.assertNotIn('Kept it.', cb.report(st, 'PR #7'))
 
 
+class Adopt(unittest.TestCase):
+    FILES = [{'path': 'f.py', 'hunks': [{'hash': 'new', 'lines': [[' ', 'a', 1, 1, False], ['+', 'B', None, 2, False]]}]}]
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.real, cb.STATE_DIR = cb.STATE_DIR, self.dir.name
+
+    def tearDown(self):
+        cb.STATE_DIR = self.real
+        self.dir.cleanup()
+
+    def test_threads_move_with_their_authors_and_find_their_lines(self):
+        theirs = thread(hunk='gone', offset=5, line=9, line_text='+B', replies=[msg('r1', 'you', 2.0, sent=True)])
+        cb.save_json(cb.state_path('old'), {'status': 'pending', 'comments': {'aaaaa': theirs}})
+        st = {'comments': {}}
+        self.assertEqual(cb.adopt(st, 'new', 'old', self.FILES), 1)
+        c = st['comments']['aaaaa']
+        self.assertEqual((c['hunk'], c['offset'], c['line'], c['outdated'], c['replies'][0]['by']), ('new', 1, 2, False, 'you'))
+        old = cb.load_json(cb.state_path('old'), {})
+        self.assertEqual((old['comments'], old['status']), ({}, 'finished'))  # moved, so a reply by id finds one thread
+
+
 def gh_pages(*threads, login='me'):
     pr = {'headRefOid': 'abc', 'comments': {'nodes': []}, 'reviews': {'nodes': []},
           'reviewThreads': {'pageInfo': {'hasNextPage': False}, 'nodes': list(threads)}}

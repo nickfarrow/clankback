@@ -40,7 +40,7 @@ It needs python3 and git. `gh`, logged in, is only needed for GitHub pull reques
 
 Inside a repo, untracked files that are not ignored show as new files too.
 
-`--resume` reopens the latest review left pending in the current directory; `--resume <target>` reopens that review even after Finish. `--discard` throws one away.
+`--resume` reopens the latest review left pending in the current directory; `--resume <target>` reopens that review even after Finish. `--discard` throws one away. A review is saved per folder and target, so the same work opened another way (from a worktree, or by PR number) starts empty; clankback then names the saved review of the same repository and the `--adopt=<key>` that moves its threads in.
 
 Colours: a thread's border is its state. Blue is a question from Claude waiting on you, green is
 resolved, yellow is outdated and still open. White is the clanker: a light sweeps around a thread
