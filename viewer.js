@@ -692,7 +692,7 @@ function buildSummary() {
       const first = c.text.split(/(?<=[.!?])\s|\n/)[0].slice(0, 120);
       const tab = el('div', {class: 'sumitem tab' + (c.outdated ? ' outdated' : '') + (c.resolved ? ' resolved' : ''), title: 'Folded. Click to open the thread.'},
         '<span class="where">' + (c.by === 'claude' || ghAuthor(c) ? esc(who(c).name) + ' · ' : '') + where(c) + (unseenIn(c).length ? ' · <span class="q">new</span>' : c.resolved ? ' · <span class="res">resolved</span>' : '') + '</span><span class="txt">' + fmt(first) + '</span><span class="car down" title="Expand"></span>');
-      tab.onclick = e => e.target.closest('a') ? null : e.target.classList.contains('car') ? setFold(c, false) : jumpToComment(c);  // a link opens itself only list.append(tab); return;
+      tab.onclick = e => e.target.closest('a') ? null : e.target.classList.contains('car') ? setFold(c, false) : jumpToComment(c); list.append(tab); return;
     }
     const it = el('div', {class: 'sumitem' + (c.outdated ? ' outdated' : '') + (c.resolved ? ' resolved' : '')},
       '<div class="where">' + (c.by === 'claude' || ghAuthor(c) ? esc(who(c).name) + ' · ' : '') + where(c) + (unseenIn(c).length ? ' · <span class="q">new from clanker</span>' : '') + (c.kind === 'rewrite' ? ' <span class="tag">rewrite</span>' : '') + (c.outdated ? (c.gh ? ' · not in this diff' : ' · OUTDATED') : '') + (c.resolved ? ' · <span class="res">resolved</span>' : '') + (c.replies && c.replies.length ? ' · ' + c.replies.length + ' repl' + (c.replies.length === 1 ? 'y' : 'ies') : '') + '</div>' +
