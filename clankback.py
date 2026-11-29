@@ -567,6 +567,7 @@ class Review:
         self.finished = threading.Event()
         self.last_seen = self.bye_at = None
         self.files, self.page, self.cache, self.fp, self.port = [], (b'', ''), {}, None, None  # page: (html, its script nonce)
+        self.retry_at = 0  # when a page request may try a diff that failed again
         self.gh_lookup, self.gh_next, self.gh_busy = True, 0, False  # look the PR up at start and on each page load
         self.posting = threading.Lock()  # one post at a time, so a double click cannot post twice
         self.gh_lock = threading.Lock()  # a post and a sync never overlap, so a sync cannot import a post before the post records it
@@ -654,6 +655,15 @@ class Review:
             self.files, self.cache, self.page = files, {}, (html_, nonce)  # one attribute, so a page always goes out with its own nonce
             self.fp = self.fingerprint()
 
+    def try_refresh(self):
+        """refresh for a page request. A diff that fails (gh pr diff offline, say) keeps the one the page has and is tried again in 30 s."""
+        if time.monotonic() < self.retry_at:
+            return
+        try:
+            self.refresh()
+        except SystemExit:  # produce_diff dies on a failed diff, which in a handler thread would drop the connection
+            self.retry_at = time.monotonic() + 30
+
     def lines(self, fi, frm, to):
         f = self.files[fi]
         if f['path'] not in self.cache:
@@ -687,13 +697,19 @@ def make_handler(rv):
             self.wfile.write(b)
 
         def do_GET(self):
+            try:
+                self._get()
+            except Exception as e:  # as do_POST: an answer, not a dropped connection the page reads as the daemon being down
+                self._json({'error': '%s: %s' % (type(e).__name__, e)}, 500)
+
+        def _get(self):
             if not self._trusted():
                 return self._json({'error': 'forbidden'}, 403)
             u = urlparse(self.path)
             rv.last_seen = time.monotonic()
             if u.path == '/':
                 rv.gh_lookup, rv.gh_next = True, 0  # a reload also picks up a PR opened since
-                rv.refresh()  # every (re)load shows the current diff and comments
+                rv.try_refresh()  # every (re)load shows the current diff and comments
                 page, nonce = rv.page
                 self.send_response(200)
                 self.send_header('Content-Type', 'text/html; charset=utf-8')
@@ -705,7 +721,7 @@ def make_handler(rv):
                 self.wfile.write(page)
             elif u.path == '/state':
                 if rv.fingerprint() != rv.fp:
-                    rv.refresh()
+                    rv.try_refresh()
                 st = load_json(rv.spath, {})
                 self._json({'comments': st.get('comments', {}), 'status': st.get('status'), 'updated': st.get('updated'),
                             'focus': st.get('focus'), 'diff_rev': st.get('diff_rev'), 'gh': st.get('gh')})

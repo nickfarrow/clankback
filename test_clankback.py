@@ -465,6 +465,25 @@ class GhDaemon(unittest.TestCase):
         finally:
             srv.server_close()
 
+    def get(self, path):
+        srv = cb.ThreadingHTTPServer(('127.0.0.1', 0), cb.make_handler(self.rv))
+        self.rv.port = srv.server_address[1]
+        threading.Thread(target=srv.handle_request, daemon=True).start()
+        try:
+            with urllib.request.urlopen('http://127.0.0.1:%d%s' % (self.rv.port, path), timeout=5) as r:
+                return r.status, json.loads(r.read())
+        finally:
+            srv.server_close()
+
+    def test_a_failed_pr_diff_keeps_the_page_answered_and_waits_to_retry(self):
+        self.rv.target.update(pr=7, paths=[], files=[])
+        self.fake = lambda cmd, cwd=None, input=None: (self.calls.append(cmd), Fake(1, stderr='offline'))[1]
+        self.calls, cb.run = [], self.fake
+        self.assertEqual(self.get('/state')[0], 200)
+        self.assertEqual(self.get('/state')[0], 200)
+        self.assertEqual(sum(c[:3] == ['gh', 'pr', 'diff'] for c in self.calls), 1)
+        self.assertIs(self.rv.files, self.OLD)
+
     def test_a_draft_for_a_cleared_thread_is_ignored(self):
         self.assertEqual(self.post('/draft', {'id': 'gone', 'text': 'x'}), (200, {'ok': True}))
         self.assertEqual(cb.load_json(self.rv.spath, {})['comments'], {})
