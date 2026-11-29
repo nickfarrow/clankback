@@ -28,7 +28,7 @@ async function post(path, body) {
   return await r.json();
 }
 // Writes that fail because the daemon is gone wait in localStorage (the port is per review, so the origin is too) and replay when it is back.
-// A write the daemon answers with an error is not kept: it would fail the same way every time.
+// A write the daemon refuses (4xx) is not kept: it would fail the same way every time. A server error is retried once, at the next poll.
 const QKEY = 'clankback:queue', queue = (() => { try { return JSON.parse(localStorage.getItem(QKEY)) || []; } catch (e) { return []; } })();
 const saveQueue = () => { try { localStorage.setItem(QKEY, JSON.stringify(queue)); } catch (e) {} };
 async function api(path, body) {
@@ -36,8 +36,9 @@ async function api(path, body) {
     return await post(path, body);
   } catch (e) {
     if (finished) return;
-    if (e.status) { toast('clankback refused that change: ' + e.message); return; }
+    if (e.status && e.status < 500) { toast('clankback refused that change: ' + e.message); return; }  // a 5xx may pass on retry, so it is queued like an outage
     if (path !== '/beat' && path !== '/bye') { queue.push({path, body}); saveQueue(); }
+    if (e.status) { toast('clankback hit an error saving that. It will try again: ' + e.message); return; }
     banner('clankback is not running. Your comments are kept in this tab and saved once you re-run /clankback.');
   }
 }
