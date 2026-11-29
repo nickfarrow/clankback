@@ -247,6 +247,14 @@ class GhMerge(unittest.TestCase):
         self.assertEqual(cb.gh_post_request(dict(c, gh=None), {'repo': 'o/r', 'number': 7}, files, 'sha')[1],
                          {'commit_id': 'sha', 'path': 'f.py', 'side': 'RIGHT', 'line': 3, 'start_side': 'RIGHT', 'start_line': 2})
 
+    def test_a_range_counts_only_its_own_side_across_removed_lines(self):
+        t = gh_thread('T1', gh_msg(1, 'alice', 'x', hunk='@@ -1,2 +1,3 @@\n a\n-b\n+B\n+C'), line=3)
+        t.update(startLine=1, startDiffSide='RIGHT')
+        self.merge([t])
+        files = [{'path': 'f.py', 'hunks': [{'hash': 'h1', 'lines': [[' ', 'a', 1, 1, False], ['-', 'b', 2, None, False], ['+', 'B', None, 2, False], ['+', 'C', None, 3, False]]}]}]
+        cb.attach_comments(files, self.st['comments'])
+        self.assertEqual(cb.fmt_where(self.only()), 'new L1-L3 (3 lines)')
+
     def test_round_labels_github_authors(self):
         self.merge([gh_thread('T1', gh_msg(1, 'alice', 'why?'), gh_msg(2, 'bob', 'agree'))])
         self.st.update(cwd='/r', gh={'number': 7, 'url': 'https://github.com/o/r/pull/7', 'head': 'abc'})

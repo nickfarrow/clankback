@@ -335,6 +335,12 @@ def attach_comments(files, comments):
                 if c.get('end_offset') is not None:
                     c['end_offset'] = max(0, min(i + c['end_offset'] - c['offset'], len(h['lines']) - 1))
                 c['hunk'], c['offset'] = h['hash'], i
+                if c.get('span'):  # a range from GitHub counts lines on its own side, so the other side's lines in between don't count
+                    j, n, mine = i, c.pop('span'), ' -' if c['side'] == 'old' else ' +'
+                    while n and j > 0:
+                        j -= 1
+                        n -= h['lines'][j][0] in mine
+                    c['end_offset'] = j
         c['outdated'] = h is None
         if h is None:
             continue
@@ -460,7 +466,7 @@ def gh_merge(st, nodes, login, backlog):
             start = n.get('startLine') if n.get('line') else n.get('originalStartLine')
             # Anchored by its last line, the one diffHunk ends on, so a range reaches up from it; across sides the line numbers don't compare.
             up = line - start if line and start and start < line and n.get('startDiffSide') in (None, n.get('diffSide')) else 0
-            c = {'id': new_id(st), 'file': n['path'], 'hunk': None, 'offset': 0, 'end_offset': -up if up else None,
+            c = {'id': new_id(st), 'file': n['path'], 'hunk': None, 'offset': 0, 'end_offset': None, 'span': up or None,
                  'side': 'old' if n.get('diffSide') == 'LEFT' else 'new', 'line': line, 'end_line': start if up else None,
                  'line_text': (top.get('diffHunk') or '').rstrip('\n').split('\n')[-1] if line else '',
                  'text': None, 'created': gh_ts(top['createdAt']), 'resolved': n['isResolved'], 'replies': [], 'sent': True}
