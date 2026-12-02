@@ -46,6 +46,8 @@ Colours: a thread's border is its state. Blue is a question from Claude waiting 
 resolved, yellow is outdated and still open. White is the clanker: a light sweeps around a thread
 it is working on, and a thread flashes white when it answers or points at a line.
 
+To change the colours, put a `:root { … }` block in `~/.config/clankback/theme.css` that sets any of the variables at the top of `viewer.css`. Set the base colours (`--bg`, `--fg`, `--accent`, `--add`, `--del` and so on) and the tints follow them. A light theme also needs `color-scheme: light`. The file is read each time the page loads.
+
 ## In the page
 
 | Key | |

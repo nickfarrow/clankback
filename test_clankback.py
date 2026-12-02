@@ -400,6 +400,29 @@ class GhPost(unittest.TestCase):
         self.assertNotIn('Kept it.', cb.report(st, 'PR #7'))
 
 
+class Theme(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.real = cb.STATE_DIR, cb.THEME
+        cb.STATE_DIR, cb.THEME = self.dir.name, os.path.join(self.dir.name, 'theme.css')
+
+    def tearDown(self):
+        cb.STATE_DIR, cb.THEME = self.real
+        self.dir.cleanup()
+
+    def page(self):
+        return cb.render_html([], {'comments': {}, 'cwd': '/r'}, {'desc': 'd', 'mode': 'working'}, 'n').decode()
+
+    def test_a_theme_file_comes_after_the_built_in_colours(self):
+        with open(cb.THEME, 'w') as fh:
+            fh.write(':root { --bg:#fff; }')
+        p = self.page()
+        self.assertLess(p.index('--bg:#0f1116'), p.index(':root { --bg:#fff; }'))
+
+    def test_no_theme_file_leaves_the_page_as_it_was(self):
+        self.assertIn('--bg:#0f1116', self.page())
+
+
 class Adopt(unittest.TestCase):
     FILES = [{'path': 'f.py', 'hunks': [{'hash': 'new', 'lines': [[' ', 'a', 1, 1, False], ['+', 'B', None, 2, False]]}]}]
 

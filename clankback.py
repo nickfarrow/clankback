@@ -7,6 +7,7 @@ from urllib.parse import urlparse, parse_qs
 
 HERE = os.path.dirname(os.path.realpath(__file__))
 STATE_DIR = os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'), 'clankback')
+THEME = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'clankback', 'theme.css')  # overrides viewer.css, read on each page load
 EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 GIT = ['git', '-c', 'core.quotepath=false']
 
@@ -875,7 +876,12 @@ def render_html(files, state, target, nonce):
     page = rd('viewer.html').replace('{{NONCE}}', nonce)  # first, so no inserted text can pick up the nonce
     with open(os.path.join(HERE, 'favicon.ico'), 'rb') as fh:
         icon = base64.b64encode(fh.read()).decode()
-    for k, v in (('{{CSS}}', rd('viewer.css')), ('{{JS}}', rd('viewer.js')), ('{{DATA}}', js_data), ('{{TITLE}}', html.escape(os.path.basename(target.get('root') or state['cwd']))), ('{{ICON}}', icon)):
+    try:
+        with open(THEME, encoding='utf-8') as fh:
+            theme = fh.read()
+    except OSError:
+        theme = ''
+    for k, v in (('{{CSS}}', rd('viewer.css') + '\n' + theme), ('{{JS}}', rd('viewer.js')), ('{{DATA}}', js_data), ('{{TITLE}}', html.escape(os.path.basename(target.get('root') or state['cwd']))), ('{{ICON}}', icon)):
         page = page.replace(k, v)
     return page.encode('utf-8')
 
