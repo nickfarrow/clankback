@@ -36,4 +36,4 @@ An item marked OUTDATED refers to a hunk that changed since; use its quoted line
 A REWRITE item quotes text the user selected and a draft of what it should say. Replace the
 selection with the draft's meaning, but polish the draft first: grammar, wording, tone, and fit
 with the surrounding text. Reply with the final wording, then resolve.
-To change the page's colours, write `~/.config/clankback/theme.css`: a `:root { … }` block that overrides the variables at the top of `viewer.css` beside $CB (base colours only, since the tints follow them; add `color-scheme: light` for a light theme). It applies when the page reloads.
+To change the page's colours, write `~/.config/clankback/theme.css`: a `:root { … }` block that overrides the variables at the top of `viewer.css` beside $CB (base colours only, since the tints follow them; add `color-scheme: light` for a light theme). A theme sets colours and fonts only; leave sizes and layout to `viewer.css`. It applies when the page reloads.
