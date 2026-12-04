@@ -3,26 +3,33 @@ const D = window.DATA, files = D.files, comments = D.comments || {}, viewed = ne
 let view = (D.prefs && D.prefs.view) || 'unified', finished = false, focusRow = null, drag = null, activeFile = 0;
 const $ = (s, r) => (r || document).querySelector(s), $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const esc = s => s.replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
-// A small markdown subset, GitHub-style: code, bold, italics, links, bullets. Code spans are left alone by the other rules.
+// A small markdown subset, GitHub-style: code, bold, italics, links, bullets, headings.
+// A bare link ends before trailing punctuation, so a sentence's full stop is not part of it.
+// Code spans and links are split out in one pass and never scanned by the other rules: a rule that rescans an href can close it early.
 const inline = s => s
   .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
   .replace(/(^|[\s(])[_*]([^_*\n]+)[_*](?=[\s.,;:!?)]|$)/g, '$1<i>$2</i>')
-  .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-  .replace(/(^|[\s(])(https?:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>')
   .replace(/(^|\n)[-*] /g, '$1• ')
-  .replace(/<[^>]*>|(?<![\w\/])([a-z0-9]{5})(?![\w\/])/g, (m, id) => id && comments[id] ? '<a class="ref" data-id="' + id + '" title="' + esc(where(comments[id]) + ': ' + comments[id].text.slice(0, 80)) + '">' + id + '</a>' : m);  // a thread id becomes a link to that thread
-const fmt = s => esc(s).split(/(```[^\n]*\n[\s\S]*?```\n?|`[^`\n]+`)/g).map((p, i) => i % 2
-  ? (p.startsWith('```') ? '<pre>' + p.replace(/^```[^\n]*\n/, '').replace(/```\n?$/, '').replace(/\n$/, '') + '</pre>' : '<code>' + p.slice(1, -1) + '</code>')
-  : inline(p)).join('');
+  .replace(/<[^>]*>|(?<![\w\/])([a-z0-9]{5})(?![\w\/])/g, (m, id) => id && comments[id] ? '<a class="ref" data-id="' + id + '" title="' + esc(where(comments[id]) + ': ' + comments[id].text.slice(0, 80).replace(/\s+/g, ' ')) + '">' + id + '</a>' : m);  // a thread id becomes a link to that thread
+const link = (href, text) => '<a href="' + href + '" target="_blank" rel="noopener">' + text + '</a>';
+const fmt = s => esc(s).split(/(```[^\n]*\n[\s\S]*?```\n?|`[^`\n]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)`]+\)|(?<=^|[\s(])https?:\/\/[^\s<)`]*[^\s<)`.,;:!?])/g).map((p, i) => i % 2
+  ? p.startsWith('```') ? '<pre>' + p.replace(/^```[^\n]*\n/, '').replace(/```\n?$/, '').replace(/\n$/, '') + '</pre>'
+    : p[0] === '`' ? '<code>' + p.slice(1, -1) + '</code>'
+    : p[0] === '[' ? link(p.slice(p.indexOf('](') + 2, -1), p.slice(1, p.indexOf('](')).replace(/`([^`\n]+)`/g, '<code>$1</code>'))
+    : link(p, p)
+  : inline(p)).join('')
+  // A heading takes its whole line, links and code included, so it is marked once the line is built; never inside a code block.
+  .split(/(<pre>[\s\S]*?<\/pre>)/).map((p, i) => i % 2 ? p : p.replace(/(^|\n)#{1,4} ([^\n]+)/g, '$1<span class="h">$2</span>')).join('');
 const el = (tag, attrs, html) => { const e = document.createElement(tag); if (attrs) for (const k in attrs) { if (k === 'class') e.className = attrs[k]; else if (k.startsWith('on')) e.addEventListener(k.slice(2), attrs[k]); else e.setAttribute(k, attrs[k]); } if (html != null) e.innerHTML = html; return e; };
 const uid = () => { let id; do { id = Math.random().toString(36).slice(2, 7); } while (comments[id]); return id; };
 
 async function post(path, body) {
   const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
-  if (!r.ok) throw new Error(r.status);
+  if (!r.ok) { const j = await r.json().catch(() => ({})); throw Object.assign(new Error(j.error || 'error ' + r.status), {status: r.status}); }
   return await r.json();
 }
 // Writes that fail because the daemon is gone wait in localStorage (the port is per review, so the origin is too) and replay when it is back.
+// A write the daemon refuses (4xx) is not kept: it would fail the same way every time. A server error is retried once, at the next poll.
 const QKEY = 'clankback:queue', queue = (() => { try { return JSON.parse(localStorage.getItem(QKEY)) || []; } catch (e) { return []; } })();
 const saveQueue = () => { try { localStorage.setItem(QKEY, JSON.stringify(queue)); } catch (e) {} };
 async function api(path, body) {
@@ -30,34 +37,37 @@ async function api(path, body) {
     return await post(path, body);
   } catch (e) {
     if (finished) return;
+    if (e.status && e.status < 500) { toast('clankback refused that change: ' + e.message); return; }  // a 5xx may pass on retry, so it is queued like an outage
     if (path !== '/beat' && path !== '/bye') { queue.push({path, body}); saveQueue(); }
+    if (e.status) { toast('clankback hit an error saving that. It will try again: ' + e.message); return; }
     banner('clankback is not running. Your comments are kept in this tab and saved once you re-run /clankback.');
   }
 }
-async function flushQueue() {  // in order; stop at the first failure and try again next poll
-  const n = queue.length;
-  while (queue.length) { await post(queue[0].path, queue[0].body); queue.shift(); saveQueue(); }
-  if (n) { banner(''); toast('clankback is back. ' + n + ' queued change' + (n === 1 ? '' : 's') + ' saved.'); }
+async function flushQueue() {  // in order; stop while the daemon is unreachable and try again next poll; drop a write it refuses
+  const n = queue.length; let refused = 0;
+  while (queue.length) {
+    try { await post(queue[0].path, queue[0].body); } catch (e) { if (!e.status) throw e; refused++; }
+    queue.shift(); saveQueue();
+  }
+  if (n) { banner(''); toast('clankback is back. ' + (n - refused) + ' queued change' + (n - refused === 1 ? '' : 's') + ' saved' + (refused ? ', ' + refused + ' refused' : '') + '.'); }
 }
 let diffRev = D.diff_rev;
 function banner(msg) { const b = $('#banner'); b.textContent = msg; b.hidden = !msg; }
-async function reloadDiff() {  // the working tree changed: re-render in place, keep scroll and drafts
+async function reloadDiff(quiet) {  // the working tree changed (or a thread arrived on a file with no section): re-render in place, keep scroll and drafts
   let r; try { r = await (await fetch('/data')).json(); } catch (e) { return; }
   if (!r || !r.files) return;
   diffRev = r.diff_rev;
-  const main = $('#main'), top = main.scrollTop, drafts = {}, act = document.activeElement;
-  const actId = act && act.tagName === 'TEXTAREA' && act.closest('.thread') ? act.closest('.thread').dataset.id : null, sel = actId && [act.selectionStart, act.selectionEnd];
-  $$('.thread').forEach(t => { const ta = t.querySelector('.tfoot textarea'); if (ta && ta.value) drafts[t.dataset.id] = ta.value; });
+  const main = $('#main'), top = main.scrollTop;
   const keep = composer && {...composerAt, text: composer.querySelector('textarea').value}; composer = composerAt = null;
   const wasRendered = new Set(rendered);
-  files.splice(0, files.length, ...r.files); addOrphans(); rendered.clear();
-  buildSidebar(); buildFiles();
-  wasRendered.forEach(i => { if (i < files.length) renderFile(i); });
-  for (const id in drafts) { const ta = $('.thread[data-id="' + id + '"] .tfoot textarea'); if (ta) ta.value = drafts[id]; }
-  if (actId) { const ta = $('.thread[data-id="' + actId + '"] .tfoot textarea'); if (ta) { ta.focus(); ta.setSelectionRange(sel[0], sel[1]); } }
-  if (keep) reopenComposer(keep);
+  keepInput(() => {
+    files.splice(0, files.length, ...r.files); addOrphans(); rendered.clear();
+    buildSidebar(); buildFiles();
+    wasRendered.forEach(i => { if (i < files.length) renderFile(i); });
+    if (keep) reopenComposer(keep);  // inside, so a thread box you were typing in gets its focus back from the composer
+  });
   main.scrollTop = top; refreshCount();
-  toast('The files changed on disk. Diff reloaded.');
+  if (!quiet) toast('The files changed on disk. Diff reloaded.');
 }
 
 // ---------------------------------------------------------------- syntax highlighting
@@ -231,7 +241,7 @@ function renderFile(i, force) {
   if (f.orphan) {  // one row to hang the threads on
     const tbl = el('table', {class: 'diff'}), tb = el('tbody'); body.append(tbl);
     tbl.innerHTML = view === 'split' ? '<colgroup><col class="cn"><col><col class="cn"><col></colgroup>' : '<colgroup><col class="cn"><col class="cn"><col></colgroup>'; tbl.append(tb);
-    tb.append(el('tr', {class: 'hunk'}, '<td colspan="' + (view === 'split' ? 4 : 3) + '">No longer in the diff. These threads refer to an earlier version of the file.</td>'));
+    tb.append(el('tr', {class: 'hunk'}, '<td colspan="' + (view === 'split' ? 4 : 3) + '">' + (Object.values(comments).every(c => c.file !== f.path || c.gh) ? 'Not in this diff. These threads are on the pull request.' : 'No longer in the diff. These threads refer to an earlier version of the file.') + '</td>'));
     Object.values(comments).forEach(c => { if (c.file === f.path) mountThread(c); });
     return;
   }
@@ -340,44 +350,92 @@ function anchorRow(fi, line) {  // best row for a line whose hunk is gone: same 
 function mountThread(c) {
   const fi = fileIndex(c.file); if (fi < 0) return;
   const hi = hunkIndex(fi, c.hunk);
-  const tr = hi >= 0 ? rowFor(fi, hi, c.end_offset ?? c.offset) : anchorRow(fi, c.end_line ?? c.line);
+  const tr = hi >= 0 ? rowFor(fi, hi, Math.max(c.offset, c.end_offset ?? c.offset)) : anchorRow(fi, Math.max(c.line, c.end_line ?? c.line));  // under a range's last line; one imported from GitHub runs upward from it
   if (!tr) return;
   const cr = commentRowAfter(tr), old = $('.thread[data-id="' + c.id + '"]'), t = threadEl(c);
+  const was = old && old.querySelector('.tfoot textarea'), ta = t.querySelector('.tfoot textarea');
+  if (was && was.value) typed[c.id] = was.value;  // a fold has no reply box, so keep what was typed until it opens again
+  if (ta && typed[c.id]) { ta.value = typed[c.id]; delete typed[c.id]; }
   if (old && old.parentElement === cr.firstElementChild) old.replaceWith(t);
   else { if (old) unmountThread(c.id); cr.firstElementChild.append(t); }  // the thread may have followed its line to another row
 }
 function unmountThread(id) { const t = $('.thread[data-id="' + id + '"]'); if (!t) return; const cr = t.closest('tr.crow'); t.remove(); if (!cr.firstElementChild.children.length) cr.remove(); }
 const folded = new Set();  // thread ids shown as a one-line tab (page-local, not saved)
+const typed = {};  // reply text by thread id, carried across a redraw or a fold
+const postState = {};  // thread id → {busy} while a post is in flight, or {error} after GitHub refused it; kept here so a redraw shows it
+const draftSave = {};  // pending draft-box saves by thread id; post, ask and discard cancel them so a late save can't bring a draft back
+// The daemon stores GitHub authors as '@login', so a login can't pass for 'you' or 'claude'; older state has bare logins.
+const ghAuthor = x => x.gh_id && x.by && x.by !== 'you' && x.by !== 'claude' ? '@' + x.by.replace(/^@/, '') : null;
+const PALETTE = ['#e3b341', '#d2a8ff', '#ff9bce', '#56d4dd', '#ffa657', '#a5d6ff'];
+function who(x) {  // label, class and colour for whoever wrote a message; each GitHub login keeps one colour
+  if (x.by === 'claude') return {name: 'Claude', cls: ' claude', style: ''};
+  const g = ghAuthor(x);
+  if (!g) return {name: 'You', cls: x.gh_id ? ' mine' : '', style: '', tail: x.gh_id ? ' · on GitHub' : ''};
+  let h = 0; for (const ch of g) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return {name: g, cls: ' gh', style: '--who:' + PALETTE[h % PALETTE.length], tail: ' · on GitHub'};
+}
+const byline = x => { const w = who(x); return '<span class="by">' + esc(w.name) + '</span>' + (w.tail || ''); };
 function threadEl(c) {
   const t = el('div', {class: 'thread' + (c.resolved ? ' resolved' : '') + (c.outdated ? ' outdated' : '') + (c.by === 'claude' ? ' claude' : '') + (waiting(c) ? ' waiting' : ''), 'data-id': c.id});
   if (folded.has(c.id)) {
     const n = 1 + (c.replies || []).length, first = c.text.split(/(?<=[.!?])\s|\n/)[0].slice(0, 120);
     t.classList.add('tab'); t.title = 'Expand thread';
-    t.innerHTML = '<span class="by">' + (c.by === 'claude' ? 'Claude' : 'You') + '</span> · ' + where(c) + (c.kind === 'rewrite' ? ' <span class="tag">rewrite</span>' : '') + ' · ' + n + (unseenIn(c).length ? ' · <span class="q">new</span>' : c.resolved ? ' · <span class="res">resolved</span>' : '') + '<span class="txt">' + fmt(first) + '</span><span class="car down" title="Expand thread"></span>';
+    t.innerHTML = '<span class="by' + who(c).cls + '" style="' + who(c).style + '">' + esc(who(c).name) + '</span> · ' + where(c) + (c.kind === 'rewrite' ? ' <span class="tag">rewrite</span>' : '') + ' · ' + n + (unseenIn(c).length ? ' · <span class="q">new</span>' : c.resolved ? ' · <span class="res">resolved</span>' : '') + '<span class="txt">' + fmt(first) + '</span><span class="car down" title="Expand thread"></span>';
     t.onclick = () => { folded.delete(c.id); mountThread(c); refreshCount(); };
     return t;
   }
-  const cm = (text, meta, extra, cls, body) => '<div class="cmt' + (cls || '') + '"><div class="meta"><span>' + meta + '</span><span class="grow"></span>' + (extra || '') + '</div>' + (body || '<div class="txt">' + fmt(text) + '</div>') + '</div>';
+  const cm = (text, meta, extra, cls, body, style) => '<div class="cmt' + (cls || '') + '"' + (style ? ' style="' + style + '"' : '') + '><div class="meta"><span>' + meta + '</span><span class="grow"></span>' + (extra || '') + '</div>' + (body || '<div class="txt">' + fmt(text) + '</div>') + '</div>';
   const rwBody = c => '<div class="rw"><div class="from">' + esc(c.selected) + '</div><div class="to">' + esc(c.text) + '</div></div>';
   const body = c.kind === 'rewrite' ? rwBody(c) : c.selected ? '<pre class="quote">' + esc(c.selected) + '</pre><div class="txt">' + fmt(c.text) + '</div>' : '';
-  const unsent = x => (x.sent ? '' : ' <span class="unsent">· unsent</span>') + (x === c && c.outdated ? ' <span class="out">· OUTDATED, line changed since</span>' : '');
+  const unsent = x => (x.sent ? '' : ' <span class="unsent">· ' + (ghAuthor(x) ? 'not sent to the clanker' : 'unsent') + '</span>') + (x === c && c.outdated ? ' <span class="out">· ' + (c.gh ? 'not in this diff' : 'OUTDATED, line changed since') + '</span>' : '');
   const fold = '<button data-a="fold" class="car up" title="Collapse thread"></button>';
+  const onGh = c.gh ? (c.gh.resolved && !c.resolved ? ' · <span class="res">resolved on GitHub</span>' : '') + (c.gh.outdated ? ' · outdated on GitHub' : '') + ' · <a href="' + esc(c.gh.url) + '" target="_blank" rel="noopener">open</a>' : '';
   t.innerHTML = (c.by === 'claude'
-      ? cm(c.text, '<span class="by">Claude</span> · ' + where(c) + (c.resolved ? ' · <span class="res">resolved</span>' : ' · <span class="q">for you to answer or resolve</span>') + unsent(c), fold, ' claude')
-      : cm(c.text, '<span class="by">You</span> · ' + where(c) + (c.kind === 'rewrite' ? ' <span class="tag">rewrite</span>' : '') + (c.resolved ? ' · <span class="res">resolved</span>' : '') + unsent(c), fold, '', body)) +
-    (c.replies || []).map(r => r.by === 'claude' ? cm(r.text, '<span class="by">Claude</span>', '', ' claude') : cm(r.text, '<span class="by">You</span>' + unsent(r))).join('') +
+      ? cm(c.text, byline(c) + ' · ' + where(c) + (c.resolved ? ' · <span class="res">resolved</span>' : ' · <span class="q">for you to answer or resolve</span>') + unsent(c), fold, ' claude')
+      : cm(c.text, byline(c) + ' · ' + where(c) + (c.kind === 'rewrite' ? ' <span class="tag">rewrite</span>' : '') + (c.resolved ? ' · <span class="res">resolved</span>' : '') + onGh + unsent(c), fold, who(c).cls, body, who(c).style)) +
+    (c.replies || []).map(r => cm(r.text, byline(r) + (r.by === 'claude' ? '' : unsent(r)), '', who(r).cls, '', who(r).style)).join('') +
+    draftEl(c) +
     '<div class="tfoot"><textarea placeholder="Reply…"></textarea><button class="small" data-a="reply">Reply</button><button class="small" data-a="resolve">' + (c.resolved ? 'Unresolve' : 'Resolve') + '</button>' +
+    (canDraft(c) ? '<button class="small" data-a="draft" title="Start a comment for GitHub from what you typed here (or from nothing). You can ask the clanker to write or polish it, then post it.">Draft for GitHub</button>' : '') +
     (hasUnsent(c) ? '<button class="small primary" data-a="send" title="Send this thread to the clanker now">Send</button>' : '') + '</div>';
   t.onclick = e => {
     const a = e.target.dataset.a; if (!a) return;
     if (a === 'fold') { folded.add(c.id); mountThread(c); refreshCount(); }
-    else if (a === 'resolve') { const ta = t.querySelector('.tfoot textarea'), msg = ta.value.trim(); if (msg) (c.replies = c.replies || []).push({id: uid(), text: msg, created: Date.now() / 1000, by: 'you'}); c.resolved = !c.resolved; save(c); }  // a reply typed here queues like Reply; the thread's Send button sends it now
+    else if (a === 'resolve') { const ta = t.querySelector('.tfoot textarea'), msg = ta.value.trim(); if (msg) (c.replies = c.replies || []).push({id: uid(), text: msg, created: Date.now() / 1000, by: 'you'}); ta.value = ''; c.resolved = !c.resolved; save(c); }  // a reply typed here queues like Reply; the thread's Send button sends it now
     else if (a === 'send') { e.target.disabled = true; e.target.textContent = 'Sent'; sendThread(c); }
-    else if (a === 'reply') { const ta = t.querySelector('.tfoot textarea'); if (!ta.value.trim()) return; (c.replies = c.replies || []).push({id: uid(), text: ta.value.trim(), created: Date.now() / 1000, by: 'you'}); save(c); }
+    else if (a === 'reply') { const ta = t.querySelector('.tfoot textarea'); if (!ta.value.trim()) return; (c.replies = c.replies || []).push({id: uid(), text: ta.value.trim(), created: Date.now() / 1000, by: 'you'}); ta.value = ''; save(c); }
+    else if (a === 'draft') { const ta = t.querySelector('.tfoot textarea'), text = ta.value.trim(); ta.value = ''; c.draft = {text, claude: null, sent: true}; api('/draft', {id: c.id, text}); mountThread(c); const d = $('.thread[data-id="' + c.id + '"] .dtext'); if (d) d.focus(); }
+    else if (a === 'askd') { clearTimeout(draftSave[c.id]); const text = t.querySelector('.dtext').value; c.draft = {...c.draft, text, sent: false}; api('/draft', {id: c.id, text, ask: true}); mountThread(c); toast('The clanker will write the draft. You post it.'); }
+    else if (a === 'discard') { if (c.draft.text.trim() && !confirm('Discard this GitHub draft?')) return; clearTimeout(draftSave[c.id]); delete c.draft; api('/draft', {id: c.id, text: null}); mountThread(c); }
+    else if (a === 'post') { clearTimeout(draftSave[c.id]); postDraft(c, t); }
   };
+  const dt = t.querySelector('.dtext');
+  if (dt) dt.oninput = () => { if (postState[c.id] && postState[c.id].error) { delete postState[c.id]; t.querySelector('.draft .err').textContent = ''; } clearTimeout(draftSave[c.id]); draftSave[c.id] = setTimeout(() => { c.draft.text = dt.value; api('/draft', {id: c.id, text: dt.value}); }, 400); };
   t.querySelector('.tfoot textarea').onkeydown = e => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) t.querySelector('[data-a="reply"]').click(); };
   t.addEventListener('mouseenter', () => markSeen(c), {once: true});
   return t;
+}
+// A thread can hold one draft for GitHub. It posts as a reply when the thread is on GitHub, else as a new line comment,
+// which only a review of the pull request itself can place (its lines are GitHub's lines).
+const linked = () => !!(ghInfo && ghInfo.number);
+const canPost = c => linked() && (!!(c.gh && c.gh.top) || (D.mode === 'pr' && !c.outdated));
+const canDraft = c => !c.draft && canPost(c);
+function draftEl(c) {
+  const d = c.draft; if (!d) return '';
+  const ps = postState[c.id] || {};
+  const why = !linked() ? 'This review is not linked to a pull request.' : canPost(c) ? '' : D.mode === 'pr' ? 'This line is no longer in the diff.' : 'A new line comment can only be posted from a review of the pull request itself: /clankback ' + ghInfo.number;
+  return '<div class="draft"><div class="meta"><span><span class="by">Draft for GitHub</span>' + (d.sent === false ? ' · <span class="q">the clanker is writing it</span>' : d.claude != null && d.claude === d.text ? ' · written by the clanker' : '') +
+    ' · posts as ' + esc((ghInfo && ghInfo.login) || 'you') + '</span></div><textarea class="dtext" placeholder="What should GitHub see?">' + esc(d.text || '') + '</textarea>' +
+    '<div class="row"><button class="small primary" data-a="post"' + (why ? ' disabled title="' + esc(why) + '"' : ps.busy ? ' disabled' : '') + '>' + (ps.busy ? 'Posting…' : 'Post to GitHub') + '</button><button class="small" data-a="askd" title="Ask the clanker to write or polish this draft">Ask clanker</button><button class="small" data-a="discard">Discard</button><span class="err">' + esc(ps.error || why) + '</span></div></div>';
+}
+async function postDraft(c, t) {  // never queued for later: a post happens now, on this click, or not at all
+  const text = t.querySelector('.dtext').value; if (!text.trim() || (postState[c.id] || {}).busy) return;
+  c.draft.text = text; postState[c.id] = {busy: true}; mountThread(c);  // the text saved first, so a refused post leaves it in the box
+  let r; try { await post('/draft', {id: c.id, text}); r = await post('/gh/post', {id: c.id, text}); } catch (e) { r = {error: e.status ? e.message : 'clankback is not running, so nothing was posted.'}; }
+  if (r.error) postState[c.id] = {error: r.error}; else delete postState[c.id];
+  const now = comments[c.id]; if (now && now.draft && r.error) now.draft.text = text;
+  if (now) mountThread(now);  // a poll may have replaced the thread while the post ran
+  if (!r.error) { toast('Posted to GitHub.'); poll(); }
 }
 function save(c) { comments[c.id] = c; mountThread(c); const p = api('/comment', {comment: c}); refreshCount(); return p; }
 const unseenIn = c => [c].concat(c.replies || []).filter(x => x.by === 'claude' && x.seen === false);
@@ -420,32 +478,68 @@ async function send() {
   await api('/send'); toast('Sent to the clanker. Replies appear here as they arrive.');
 }
 const hasUnsent = c => (!c.sent && c.by !== 'claude') || (c.replies || []).some(r => r.by !== 'claude' && !r.sent);
-const waiting = c => { const last = (c.replies || []).length ? c.replies[c.replies.length - 1] : c; return last.by !== 'claude' && !!last.sent; };  // the clanker has it, resolved or not
+const waiting = c => { const last = (c.replies || []).length ? c.replies[c.replies.length - 1] : c; return last.by !== 'claude' && !!last.sent && !last.quiet; };  // the clanker has it, resolved or not
 async function sendThread(c) {  // one thread only; the top button sends everything
   await api('/send', {id: c.id}); toast('Sent this thread to the clanker.');
+}
+// A redraw replaces a thread's text boxes: put back what was typed in them, with focus and cursor.
+// A draft box that differs from the draft the page last had holds unsaved typing, so it beats the daemon's draft and is saved;
+// one that doesn't takes the daemon's draft, which may be the clanker's.
+function keepInput(redraw) {
+  const act = document.activeElement || document.body, kept = $$('.thread').map(t => {
+    const ta = t.querySelector('.tfoot textarea'), dt = t.querySelector('.dtext'), c = comments[t.dataset.id], had = (c && c.draft && c.draft.text) || '';
+    return {id: t.dataset.id, el: t, reply: ta && ta.value, draft: dt && dt.value !== had ? dt.value : null,
+      focus: act === ta ? '.tfoot textarea' : act === dt ? '.dtext' : null, sel: [act.selectionStart, act.selectionEnd, act.selectionDirection]};
+  });
+  redraw();
+  for (const k of kept) {
+    const c = comments[k.id];
+    const t = $('.thread[data-id="' + k.id + '"]'); if (!t || t === k.el) continue;  // not redrawn: the box and its pending save are untouched
+    const dt = t.querySelector('.dtext');
+    if (k.draft != null && dt && c && c.draft && c.draft.text !== k.draft) { clearTimeout(draftSave[k.id]); c.draft.text = dt.value = k.draft; api('/draft', {id: k.id, text: k.draft}); }
+    const ta = t.querySelector('.tfoot textarea'); if (ta && k.reply && !ta.value) ta.value = k.reply;
+    const f = k.focus && !act.isConnected && t.querySelector(k.focus); if (f) { f.focus(); f.setSelectionRange(...k.sel); }
+  }
 }
 async function poll() {  // pick up replies and resolves made from the terminal
   let r; try { await flushQueue(); r = await (await fetch('/state')).json(); } catch (e) { return; }
   if (!r || !r.comments) return;
   let changed = false, fresh = null;
-  for (const id in r.comments) {
-    if (JSON.stringify(r.comments[id]) !== JSON.stringify(comments[id])) {
-      const old = $('.thread[data-id="' + id + '"] .tfoot textarea'), draft = old && old.value, had = old && document.activeElement === old && [old.selectionStart, old.selectionEnd];
-      const before = comments[id] ? unseenIn(comments[id]).length : 0;
-      comments[id] = r.comments[id]; mountThread(comments[id]); changed = true;
-      if (!fresh && unseenIn(comments[id]).length > before) fresh = comments[id];
-      const nw = $('.thread[data-id="' + id + '"] .tfoot textarea'); if (nw && draft) nw.value = draft;
-      if (nw && had) { nw.focus(); nw.setSelectionRange(had[0], had[1]); }
+  keepInput(() => {
+    for (const id in r.comments) {
+      if (JSON.stringify(r.comments[id]) !== JSON.stringify(comments[id])) {
+        const before = comments[id] ? unseenIn(comments[id]).length : 0, fromGh = x => [x].concat(x.replies || []).filter(ghAuthor);
+        const arrived = fromGh(r.comments[id]).slice(comments[id] ? fromGh(comments[id]).length : 0).filter(x => !x.quiet);  // a new thread too; not your own posts or resolved threads
+        if (arrived.length) toast('New comment from ' + ghAuthor(arrived[arrived.length - 1]) + ' on GitHub.');
+        comments[id] = r.comments[id]; mountThread(comments[id]); changed = true;
+        if (!fresh && unseenIn(comments[id]).length > before) fresh = comments[id];
+      }
     }
-  }
-  for (const id in comments) if (!r.comments[id]) { delete comments[id]; unmountThread(id); changed = true; }
+    for (const id in comments) if (!r.comments[id]) { delete comments[id]; unmountThread(id); changed = true; }
+  });
   if (changed) refreshCount();
   if (fresh && !$('.pointed') && !typing()) jumpToComment(fresh);  // never yank the page while the user types
   if (r.diff_rev && diffRev && r.diff_rev !== diffRev) await reloadDiff();
+  else if (Object.values(comments).some(c => fileIndex(c.file) < 0)) await reloadDiff(true);
   if (r.focus && r.focus.seq !== focusSeq) { focusSeq = r.focus.seq; showFocus(r.focus); }
+  if (JSON.stringify(r.gh || null) !== JSON.stringify(ghInfo)) {
+    const was = linked() + '|' + (ghInfo && ghInfo.login); showGh(r.gh);
+    if (was !== linked() + '|' + (ghInfo && ghInfo.login)) keepInput(() => $$('.thread').forEach(t => mountThread(comments[t.dataset.id])));  // draft buttons depend on the link
+  }
   if (r.status === 'finished' && !finished) { finished = true; $('#done').hidden = false; }
 }
-let focusSeq = D.focus && D.focus.seq;
+let focusSeq = D.focus && D.focus.seq, ghInfo = null;
+function showGh(g) {  // the linked pull request, and whether GitHub is answering
+  const had = ghInfo && ghInfo.conversation, ms = (g && g.conversation) || [];
+  if (had) { const ids = new Set(had.map(m => m.gh_id)), add = ms.filter(m => !ids.has(m.gh_id) && m.by !== 'you'); if (add.length) toast((add.length > 1 ? add.length + ' new comments' : 'New comment from ' + who(add[0]).name) + ' in the pull request conversation.'); }
+  $('#tabConvo').hidden = !(g && g.number); $('#convoCount').textContent = ms.length;
+  if (!g || !g.number) { if (sumTab === 'convo') setSumTab('comments'); }
+  else if (!$('#summary').hidden && sumTab === 'convo') { ghInfo = g; buildSummary(); }
+  ghInfo = g || null; const s = $('#gh'), parts = [];
+  if (g && g.number) parts.push('<a href="' + esc(g.url) + '" target="_blank" rel="noopener" title="' + esc(g.repo) + '">' + (D.mode === 'pr' ? 'on GitHub' : 'PR #' + g.number) + '</a>');
+  if (g && g.error) parts.push('<span class="err" title="' + esc(g.error) + '">GitHub error since ' + new Date(g.error_since * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) + '</span>');
+  s.innerHTML = parts.join(''); s.hidden = !parts.length;
+}
 function showFocus(f) {  // terminal asked us to scroll somewhere
   if (f.id) { if (comments[f.id]) jumpToComment(comments[f.id]); return; }
   const fi = fileIndex(f.file); if (fi < 0) return;
@@ -558,20 +652,53 @@ $('#seltools').onclick = e => {
   window.getSelection().removeAllRanges(); openComposer(s.fi, s.hi, s.a, s.b, s.side, null, {text: s.text, rewrite: a === 'rewrite'});
 };
 document.addEventListener('mousedown', e => { if (!e.target.closest('#seltools')) $('#seltools').hidden = true; });
-$('#main').addEventListener('scroll', () => { $('#seltools').hidden = true; });
+$('#main').addEventListener('scroll', () => { $('#seltools').hidden = true; noteTop(); }, {passive: true});
+// Lines wrap, so a resize changes the height of everything above the view and the same scrollTop lands elsewhere.
+// Remember the row in the middle of the view, where a jump puts its target, and put it back where it was.
+let topRow = null;
+function noteTop() {
+  const r = $('#main').getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+  const a = hit && hit.closest('#main tr, #main .file');
+  topRow = a ? {el: a, off: a.getBoundingClientRect().top - r.top} : null;
+}
+window.addEventListener('resize', () => {
+  if (!topRow || !topRow.el.isConnected) return;
+  const main = $('#main'); main.scrollTop += topRow.el.getBoundingClientRect().top - main.getBoundingClientRect().top - topRow.off;
+});
 
 // ---------------------------------------------------------------- summary / finish
+let sumTab = 'comments';
+function setSumTab(t) { sumTab = t; $('#tabComments').classList.toggle('on', t === 'comments'); $('#tabConvo').classList.toggle('on', t === 'convo'); $('#clearBtn').hidden = t === 'convo'; buildSummary(); }
+const STATES = {APPROVED: ['approved', 'res'], CHANGES_REQUESTED: ['requested changes', 'chg'], DISMISSED: ['review dismissed', ''], COMMENTED: ['reviewed', '']};
+function buildConvo(list) {  // the pull request's conversation tab on GitHub, which has no line to sit on
+  const ms = (ghInfo && ghInfo.conversation) || [];
+  if (!ms.length) list.innerHTML = '<div class="note">No conversation on the pull request yet.</div>';
+  ms.forEach(m => {
+    const w = who(m), st = m.kind === 'review' ? STATES[m.state] || [esc(m.state.toLowerCase()), ''] : null;
+    list.append(el('div', {class: 'sumitem convo' + w.cls, style: w.style},
+      '<div class="where"><span class="by">' + esc(w.name) + '</span>' + (st ? ' · <span class="' + st[1] + '">' + st[0] + '</span>' : '') + ' · ' + new Date(m.created * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'}) +
+      ' · <a href="' + esc(m.url) + '" target="_blank" rel="noopener">open</a></div>' + (m.text.trim() ? '<div class="txt">' + fmt(m.text) + '</div>' : '')));
+  });
+}
+function setFold(c, on) { on ? folded.add(c.id) : folded.delete(c.id); mountThread(c); refreshCount(); }  // the same fold as the diff's, so the list and the diff agree
 function buildSummary() {
   const list = $('#sumlist'), top = list.scrollTop; list.innerHTML = '';
+  if (sumTab === 'convo') { buildConvo(list); list.scrollTop = top; return; }
   const cs = Object.values(comments).sort((a, b) => (fileIndex(a.file) - fileIndex(b.file)) || (a.line - b.line));
   if (!cs.length) list.innerHTML = '<div class="note">No comments yet. Hover a line and click +, or press c.</div>';
   let cur = null;
   cs.forEach(c => {
     if (c.file !== cur) { cur = c.file; list.append(el('h4', null, esc(c.file))); }
-    const it = el('div', {class: 'sumitem' + (c.outdated ? ' outdated' : '') + (c.resolved ? ' resolved' : '') + (folded.has(c.id) ? ' tab' : '')},
-      '<div class="where">' + (c.by === 'claude' ? 'Claude · ' : '') + where(c) + (unseenIn(c).length ? ' · <span class="q">new from clanker</span>' : '') + (c.kind === 'rewrite' ? ' <span class="tag">rewrite</span>' : '') + (c.outdated ? ' · OUTDATED' : '') + (c.resolved ? ' · <span class="res">resolved</span>' : '') + (c.replies && c.replies.length ? ' · ' + c.replies.length + ' repl' + (c.replies.length === 1 ? 'y' : 'ies') : '') + '</div>' +
-      (folded.has(c.id) ? '' : c.selected ? '<div class="where">' + esc(c.selected.slice(0, 80)) + '</div>' : c.line_text ? '<div class="where">' + esc(c.line_text.slice(0, 80)) + '</div>' : '') + '<div class="txt">' + fmt(c.text) + '</div>');
-    it.onclick = () => jumpToComment(c); list.append(it);
+    if (folded.has(c.id)) {  // folded in the diff, so one line here too
+      const first = c.text.split(/(?<=[.!?])\s|\n/)[0].slice(0, 120);
+      const tab = el('div', {class: 'sumitem tab' + (c.outdated ? ' outdated' : '') + (c.resolved ? ' resolved' : ''), title: 'Folded. Click to open the thread.'},
+        '<span class="where">' + (c.by === 'claude' || ghAuthor(c) ? esc(who(c).name) + ' · ' : '') + where(c) + (unseenIn(c).length ? ' · <span class="q">new</span>' : c.resolved ? ' · <span class="res">resolved</span>' : '') + '</span><span class="txt">' + fmt(first) + '</span><span class="car down" title="Expand"></span>');
+      tab.onclick = e => e.target.closest('a') ? null : e.target.classList.contains('car') ? setFold(c, false) : jumpToComment(c); list.append(tab); return;
+    }
+    const it = el('div', {class: 'sumitem' + (c.outdated ? ' outdated' : '') + (c.resolved ? ' resolved' : '')},
+      '<div class="where">' + (c.by === 'claude' || ghAuthor(c) ? esc(who(c).name) + ' · ' : '') + where(c) + (unseenIn(c).length ? ' · <span class="q">new from clanker</span>' : '') + (c.kind === 'rewrite' ? ' <span class="tag">rewrite</span>' : '') + (c.outdated ? (c.gh ? ' · not in this diff' : ' · OUTDATED') : '') + (c.resolved ? ' · <span class="res">resolved</span>' : '') + (c.replies && c.replies.length ? ' · ' + c.replies.length + ' repl' + (c.replies.length === 1 ? 'y' : 'ies') : '') + '</div>' +
+      (c.selected ? '<div class="where">' + esc(c.selected.slice(0, 80)) + '</div>' : c.line_text ? '<div class="where">' + esc(c.line_text.slice(0, 80)) + '</div>' : '') + '<div class="txt">' + fmt(c.text) + '</div><span class="car up" title="Collapse"></span>');
+    it.onclick = e => e.target.closest('a') ? null : e.target.classList.contains('car') ? setFold(c, true) : jumpToComment(c); list.append(it);
   });
   list.scrollTop = top;
 }
@@ -643,15 +770,16 @@ function toggleView() {
 function toggleSide() { const on = $('#side').classList.toggle('hidden'); api('/prefs', {sidebar: !on}); }
 
 // ---------------------------------------------------------------- init
-addOrphans(); buildSidebar(); buildFiles(); refreshCount();
+showGh(D.gh); addOrphans(); buildSidebar(); buildFiles(); refreshCount();
 $('#viewToggle').textContent = view === 'split' ? 'Unified' : 'Split';
 $('#viewToggle').onclick = toggleView; $('#sideToggle').onclick = toggleSide;
 if (D.prefs && D.prefs.sidebar === false) $('#side').classList.add('hidden');
+$('#tabComments').onclick = () => setSumTab('comments'); $('#tabConvo').onclick = () => setSumTab('convo');
 $('#summaryBtn').onclick = () => toggleSummary(); $('#closeSummary').onclick = () => toggleSummary(false);
 $('#claudeBtn').onclick = () => nextFromClaude(1); $('#openBtn').onclick = () => nextOpen(1); $('#foldBtn').onclick = () => foldAll(true); $('#foldAllBtn').onclick = () => foldAll(false);
 $('#finishBtn').onclick = finish; $('#sendBtn').onclick = send; $('#sendBtn2').onclick = send; $('#clearBtn').onclick = clearAll;
 setInterval(() => { if (!finished) poll(); }, 2000);
-if (Object.values(comments).some(c => c.outdated)) banner('Some comments point at code that has changed since. They are marked OUTDATED in the comments list.');
+if (Object.values(comments).some(c => c.outdated && !c.gh)) banner('Some comments point at code that has changed since. They are marked OUTDATED in the comments list.');
 if (Object.keys(comments).length) toggleSummary(true);
 setInterval(() => { if (!finished) api('/beat'); }, 5000);
 window.addEventListener('pagehide', () => { if (!finished) try { navigator.sendBeacon('/bye', '{}'); } catch (e) {} });
